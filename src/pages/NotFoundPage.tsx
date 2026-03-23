@@ -2,39 +2,145 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
 
 export default function NotFoundPage() {
-  const { role } = useAuth();
-  const navigate = useNavigate();
-  const home = role === "Admin" ? "/admin/dashboard" : "/dashboard";
+  const { role }  = useAuth();
+  const navigate  = useNavigate();
+  const home      = role === "Admin" ? "/admin/dashboard" : "/dashboard";
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center p-4 relative">
-      <div className="absolute inset-0 bg-[linear-gradient(rgba(255,121,0,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(255,121,0,0.03)_1px,transparent_1px)] bg-[size:44px_44px]" />
-      <div className="relative text-center space-y-5 max-w-sm">
-        <div className="text-[80px] font-black font-mono text-[#ff7900]/20 leading-none">
-          404
-        </div>
-        <div>
-          <h1 className="text-white font-mono font-bold text-lg tracking-tight">
-            PAGE NOT FOUND
+    <div
+      style={{
+        minHeight: "100vh",
+        background: "var(--bg)",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: 16,
+        position: "relative",
+        overflow: "hidden",
+      }}
+    >
+      {/* Subtle grid */}
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          backgroundImage:
+            "linear-gradient(rgba(255,121,0,0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(255,121,0,0.04) 1px, transparent 1px)",
+          backgroundSize: "40px 40px",
+          pointerEvents: "none",
+        }}
+      />
+
+      <div style={{ position: "relative", textAlign: "center", maxWidth: 420 }}>
+
+        {/* Card */}
+        <div
+          style={{
+            background: "var(--white)",
+            border: "1px solid var(--line)",
+            borderRadius: "var(--r3)",
+            boxShadow: "var(--shadow-md)",
+            padding: "48px 40px",
+          }}
+        >
+          {/* Big 404 */}
+          <div
+            style={{
+              fontFamily: "var(--mono)",
+              fontSize: 80,
+              fontWeight: 500,
+              color: "var(--orange-mid)",
+              lineHeight: 1,
+              marginBottom: 16,
+              letterSpacing: "-0.04em",
+            }}
+          >
+            404
+          </div>
+
+          {/* Orange accent bar */}
+          <div
+            style={{
+              width: 40,
+              height: 3,
+              background: "var(--orange)",
+              borderRadius: 2,
+              margin: "0 auto 20px",
+            }}
+          />
+
+          <h1
+            style={{
+              fontSize: 18,
+              fontWeight: 600,
+              color: "var(--black)",
+              letterSpacing: "-0.01em",
+              marginBottom: 8,
+            }}
+          >
+            Page not found
           </h1>
-          <p className="text-zinc-500 font-mono text-xs mt-1.5">
-            The page you're looking for doesn't exist or you don't have access.
+          <p
+            style={{
+              fontSize: 13,
+              color: "var(--muted)",
+              lineHeight: 1.6,
+              marginBottom: 28,
+            }}
+          >
+            The page you're looking for doesn't exist or you don't have access to it.
           </p>
+
+          <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
+            <button
+              onClick={() => navigate(-1)}
+              style={{
+                fontSize: 13,
+                fontWeight: 500,
+                padding: "9px 18px",
+                borderRadius: "var(--r)",
+                border: "1px solid var(--line)",
+                background: "var(--white)",
+                color: "var(--muted)",
+                cursor: "pointer",
+                transition: "all 0.15s",
+                fontFamily: "var(--sans)",
+              }}
+              onMouseEnter={(e) => {
+                (e.currentTarget.style.borderColor = "var(--hint)");
+                (e.currentTarget.style.color = "var(--text)");
+              }}
+              onMouseLeave={(e) => {
+                (e.currentTarget.style.borderColor = "var(--line)");
+                (e.currentTarget.style.color = "var(--muted)");
+              }}
+            >
+              ← Go back
+            </button>
+            <Link
+              to={home}
+              style={{
+                fontSize: 13,
+                fontWeight: 600,
+                padding: "9px 18px",
+                borderRadius: "var(--r)",
+                background: "var(--orange)",
+                color: "#fff",
+                textDecoration: "none",
+                transition: "opacity 0.15s",
+                boxShadow: "0 2px 8px rgba(255,121,0,0.25)",
+              }}
+              onMouseEnter={(e) => ((e.currentTarget as HTMLAnchorElement).style.opacity = "0.88")}
+              onMouseLeave={(e) => ((e.currentTarget as HTMLAnchorElement).style.opacity = "1")}
+            >
+              Go to dashboard →
+            </Link>
+          </div>
         </div>
-        <div className="flex gap-3 justify-center">
-          <button
-            onClick={() => navigate(-1)}
-            className="text-zinc-400 hover:text-white font-mono text-xs border border-[#2a2a2a] hover:border-zinc-500 px-4 py-2 rounded-lg transition-all"
-          >
-            ← GO BACK
-          </button>
-          <Link
-            to={home}
-            className="bg-[#ff7900] hover:bg-[#e86e00] text-black font-bold font-mono text-xs px-4 py-2 rounded-lg transition-all"
-          >
-            HOME →
-          </Link>
-        </div>
+
+        <p style={{ fontSize: 11, color: "var(--hint)", marginTop: 16 }}>
+          ProvisionCopilot · v1.0.0 · OBI International
+        </p>
       </div>
     </div>
   );

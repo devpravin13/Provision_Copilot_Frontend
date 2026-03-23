@@ -4,11 +4,63 @@ import { getResources, getPendingDeletions } from "../../api/resources";
 import { useState, useEffect } from "react";
 import type { ResourceRow, DeletionRow } from "../../api/resources";
 
+/* ── tiny shared primitives ── */
+function StatCard({
+  label, value, accent = false, to,
+}: { label: string; value: number; accent?: boolean; to: string }) {
+  return (
+    <Link
+      to={to}
+      style={{
+        display: "block",
+        textDecoration: "none",
+        background: accent ? "var(--orange-light)" : "var(--white)",
+        border: `1px solid ${accent ? "var(--orange-mid)" : "var(--line)"}`,
+        borderRadius: "var(--r2)",
+        padding: "16px 20px",
+        textAlign: "center",
+        transition: "border-color 0.15s, box-shadow 0.15s",
+        boxShadow: "var(--shadow)",
+      }}
+      onMouseEnter={(e) => {
+        (e.currentTarget.style.boxShadow = "var(--shadow-md)");
+        (e.currentTarget.style.borderColor = accent ? "var(--orange)" : "var(--hint)");
+      }}
+      onMouseLeave={(e) => {
+        (e.currentTarget.style.boxShadow = "var(--shadow)");
+        (e.currentTarget.style.borderColor = accent ? "var(--orange-mid)" : "var(--line)");
+      }}
+    >
+      <div
+        style={{
+          fontSize: 28,
+          fontWeight: 600,
+          fontFamily: "var(--mono)",
+          color: accent ? "var(--orange-dark)" : "var(--black)",
+          lineHeight: 1,
+          marginBottom: 5,
+        }}
+      >
+        {value}
+      </div>
+      <div
+        style={{
+          fontSize: 11,
+          color: accent ? "var(--orange-dark)" : "var(--muted)",
+          fontWeight: 400,
+          opacity: accent ? 0.75 : 1,
+        }}
+      >
+        {label}
+      </div>
+    </Link>
+  );
+}
+
 export default function AdminDashboard() {
   const { requests } = useRequests();
-  const [resources, setResources]   = useState<ResourceRow[]>([]);
-  const [deletions, setDeletions]   = useState<DeletionRow[]>([]);
-  const location = useLocation();
+  const [resources, setResources] = useState<ResourceRow[]>([]);
+  const [deletions, setDeletions] = useState<DeletionRow[]>([]);
 
   useEffect(() => {
     getResources().then(setResources).catch(() => {});
@@ -22,103 +74,177 @@ export default function AdminDashboard() {
   const pendingDel   = deletions.length;
 
   const stats = [
-    { label: "PENDING REQUESTS",    value: pending,      accent: pending > 0,      to: "/admin/requests"  },
-    { label: "PROVISIONING",        value: provisioning,  accent: provisioning > 0,  to: "/admin/requests"  },
-    { label: "COMPLETED",           value: completed,     accent: false,             to: "/admin/requests"  },
-    { label: "ACTIVE RESOURCES",    value: active,        accent: false,             to: "/admin/resources" },
-    { label: "PENDING DELETIONS",   value: pendingDel,   accent: pendingDel > 0,    to: "/admin/resources" },
+    { label: "Pending requests",  value: pending,      accent: pending > 0,      to: "/admin/requests"  },
+    { label: "Provisioning",      value: provisioning,  accent: provisioning > 0,  to: "/admin/requests"  },
+    { label: "Completed",         value: completed,     accent: false,             to: "/admin/requests"  },
+    { label: "Active resources",  value: active,        accent: false,             to: "/admin/resources" },
+    { label: "Pending deletions", value: pendingDel,    accent: pendingDel > 0,    to: "/admin/resources" },
   ];
 
   const navLinks = [
-    { to: "/admin/requests",  label: "REQUESTS TABLE",  desc: "Review, approve and reject provisioning requests" },
-    { to: "/admin/resources", label: "RESOURCES",       desc: "Manage provisioned resources and deletions"       },
-    { to: "/admin/audit",     label: "AUDIT LOGS",      desc: "Full audit trail of all system actions"           },
+    {
+      to: "/admin/requests",
+      label: "Requests",
+      desc: "Review, approve and reject provisioning requests",
+      icon: (
+        <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
+            d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25z" />
+        </svg>
+      ),
+    },
+    {
+      to: "/admin/resources",
+      label: "Resources",
+      desc: "Manage provisioned resources and handle decommissions",
+      icon: (
+        <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
+            d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 5.625c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125" />
+        </svg>
+      ),
+    },
+    {
+      to: "/admin/audit",
+      label: "Audit logs",
+      desc: "Full audit trail of all system and admin actions",
+      icon: (
+        <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
+            d="M3.75 12h16.5m-16.5 3.75h16.5M3.75 19.5h16.5M5.625 4.5h12.75a1.875 1.875 0 010 3.75H5.625a1.875 1.875 0 010-3.75z" />
+        </svg>
+      ),
+    },
   ];
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
-      {/* Header */}
+    <div className="page-enter" style={{ display: "flex", flexDirection: "column", gap: 28 }}>
+
+      {/* Page header */}
       <div>
-        <h1 className="text-white font-mono font-bold text-xl tracking-tight">
-          ADMIN DASHBOARD
+        <h1 style={{ fontSize: 22, fontWeight: 600, color: "var(--black)", letterSpacing: "-0.02em", marginBottom: 3 }}>
+          Admin dashboard
         </h1>
-        <p className="text-zinc-500 text-xs font-mono mt-0.5">
-          Provision Copilot — Network Resource Management
+        <p style={{ fontSize: 13, color: "var(--muted)" }}>
+          Network resource provisioning overview
         </p>
       </div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+      {/* Stats grid */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0,1fr))", gap: 10 }}>
         {stats.map((s) => (
-          <Link
-            key={s.label}
-            to={s.to}
-            className="bg-[#111] border border-[#1e1e1e] hover:border-[#2a2a2a] rounded-xl px-4 py-3 text-center transition-colors"
-          >
-            <div className={`text-2xl font-bold font-mono ${s.accent ? "text-[#ff7900]" : "text-white"}`}>
-              {s.value}
-            </div>
-            <div className="text-[10px] font-mono text-zinc-600 mt-0.5 tracking-widest">
-              {s.label}
-            </div>
-          </Link>
+          <StatCard key={s.label} {...s} />
         ))}
       </div>
 
-      {/* Quick nav */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      {/* Quick nav cards */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0,1fr))", gap: 14 }}>
         {navLinks.map((n) => (
           <Link
             key={n.to}
             to={n.to}
-            className="bg-[#111] border border-[#1e1e1e] hover:border-[#ff7900]/30 rounded-xl p-5 transition-all group"
+            style={{
+              textDecoration: "none",
+              background: "var(--white)",
+              border: "1px solid var(--line)",
+              borderRadius: "var(--r2)",
+              padding: "20px 22px",
+              transition: "all 0.15s",
+              boxShadow: "var(--shadow)",
+              display: "block",
+            }}
+            onMouseEnter={(e) => {
+              (e.currentTarget.style.borderColor = "var(--orange-mid)");
+              (e.currentTarget.style.boxShadow = "var(--shadow-md)");
+            }}
+            onMouseLeave={(e) => {
+              (e.currentTarget.style.borderColor = "var(--line)");
+              (e.currentTarget.style.boxShadow = "var(--shadow)");
+            }}
           >
-            <div className="text-white font-mono font-bold text-sm group-hover:text-[#ff7900] transition-colors">
+            <div style={{ color: "var(--orange)", marginBottom: 10, opacity: 0.8 }}>{n.icon}</div>
+            <div style={{ fontSize: 14, fontWeight: 600, color: "var(--black)", marginBottom: 5 }}>
               {n.label} →
             </div>
-            <div className="text-zinc-600 font-mono text-xs mt-1.5 leading-relaxed">
-              {n.desc}
-            </div>
+            <div style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.6 }}>{n.desc}</div>
           </Link>
         ))}
       </div>
 
-      {/* Recent pending */}
+      {/* Pending requests banner */}
       {pending > 0 && (
-        <div className="bg-[#111] border border-[#ff7900]/20 rounded-xl p-4">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-[11px] font-mono text-[#ff7900] tracking-widest font-semibold">
-              {pending} PENDING REQUEST{pending !== 1 ? "S" : ""} AWAITING APPROVAL
+        <div
+          style={{
+            background: "var(--orange-light)",
+            border: "1px solid var(--orange-mid)",
+            borderRadius: "var(--r2)",
+            overflow: "hidden",
+          }}
+        >
+          <div
+            style={{
+              padding: "12px 20px",
+              borderBottom: "1px solid var(--orange-mid)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+            }}
+          >
+            <span style={{ fontSize: 13, fontWeight: 600, color: "var(--orange-dark)" }}>
+              {pending} pending request{pending !== 1 ? "s" : ""} awaiting your approval
             </span>
             <Link
               to="/admin/requests"
-              className="text-[10px] font-mono text-[#ff7900] hover:underline"
+              style={{
+                fontSize: 12,
+                fontWeight: 500,
+                color: "var(--orange-dark)",
+                textDecoration: "none",
+                background: "var(--white)",
+                border: "1px solid var(--orange-mid)",
+                padding: "4px 12px",
+                borderRadius: "var(--r)",
+              }}
             >
-              VIEW ALL →
+              View all →
             </Link>
           </div>
-          <div className="space-y-2">
+
+          <div style={{ padding: "12px 20px", display: "flex", flexDirection: "column", gap: 8 }}>
             {requests
               .filter((r) => r.status === "Pending")
               .slice(0, 3)
               .map((r) => (
                 <div
                   key={r.requestId}
-                  className="flex items-center justify-between bg-[#0a0a0a] border border-[#1e1e1e] rounded-lg px-3 py-2"
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    background: "var(--white)",
+                    border: "1px solid var(--orange-mid)",
+                    borderRadius: "var(--r)",
+                    padding: "10px 14px",
+                  }}
                 >
                   <div>
-                    <span className="text-white font-mono text-xs font-semibold">
+                    <span style={{ fontSize: 13, fontWeight: 500, color: "var(--black)" }}>
                       {r.vnetName}
                     </span>
-                    <span className="text-zinc-500 font-mono text-xs ml-2">
+                    <span style={{ fontSize: 12, color: "var(--muted)", marginLeft: 10 }}>
                       · {r.userName} · {r.projectName}
                     </span>
                   </div>
                   <Link
                     to="/admin/requests"
-                    className="text-[10px] font-mono text-[#ff7900] hover:underline"
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 500,
+                      color: "var(--orange-dark)",
+                      textDecoration: "none",
+                    }}
                   >
-                    REVIEW →
+                    Review →
                   </Link>
                 </div>
               ))}

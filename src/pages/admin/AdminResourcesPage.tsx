@@ -1,484 +1,242 @@
 import { useState } from "react";
 import toast from "react-hot-toast";
-import { useResources } from "../../hooks/useResources";
-import {
-  adminDeleteResource,
-  approveDeletion,
-  rejectDeletion,
-} from "../../api/resources";
 import StatusBadge from "../../components/common/StatusBadge";
 import ConfirmModal from "../../components/common/ConfirmModal";
 import { formatDate, formatDateShort, getExpiryDisplay } from "../../utils/dates";
 
-type ResourceFilter = "all" | "active" | "deleted";
+/* ─── Mock data ─── */
+const MOCK_RESOURCES = [
+  { id: 1, name: "obi-apac-prod-vnet-001", project: "ERP Platform",     user: "alice.tan",  env: "Production",  ip: "10.40.0.0/22", tfState: "applied",  status: "Completed",    allocatedAt: "2026-03-10T12:00:00Z", expiryAt: "2026-09-10T12:00:00Z", isDeleted: false },
+  { id: 2, name: "obi-emea-dev-vnet-002",  project: "Analytics Hub",    user: "reza.kumar", env: "Development", ip: "10.50.0.0/22", tfState: "applied",  status: "Provisioning", allocatedAt: null,                   expiryAt: null,                   isDeleted: false },
+  { id: 3, name: "obi-apac-uat-vnet-003",  project: "HR Portal",        user: "alice.tan",  env: "UAT",         ip: "10.41.0.0/22", tfState: "applied",  status: "Completed",    allocatedAt: "2026-02-15T09:00:00Z", expiryAt: "2026-04-01T00:00:00Z", isDeleted: false },
+  { id: 4, name: "obi-amer-prod-vnet-004", project: "Payment Gateway",  user: "reza.kumar", env: "Production",  ip: null,           tfState: null,       status: "Failed",       allocatedAt: null,                   expiryAt: null,                   isDeleted: false },
+  { id: 5, name: "obi-apac-dev-vnet-005",  project: "ERP Platform",     user: "alice.tan",  env: "Development", ip: "10.42.0.0/22", tfState: "destroyed",status: "Deleted",      allocatedAt: "2026-01-20T08:00:00Z", expiryAt: null,                   isDeleted: true  },
+];
+
+const MOCK_DELETIONS = [
+  { id: 1, resourceId: 3, name: "obi-apac-uat-vnet-003", requestedBy: "alice.tan", requestedAt: "2026-03-21T10:00:00Z", reason: "Project decommissioned" },
+];
+
+type Filter = "active" | "all" | "deleted";
 
 export default function AdminResourcesPage() {
-  const { resources, deletions, loading, error, refetch } = useResources();
+  const [resources, setResources] = useState(MOCK_RESOURCES);
+  const [deletions, setDeletions] = useState(MOCK_DELETIONS);
+  const [filter, setFilter]       = useState<Filter>("active");
+  const [search, setSearch]       = useState("");
+  const [page, setPage]           = useState(1);
+  const PAGE_SIZE = 8;
 
-  const [resourceFilter, setResourceFilter] = useState<ResourceFilter>("active");
-  const [search, setSearch]                 = useState("");
-  const [page, setPage]                     = useState(1);
-  const PAGE_SIZE = 10;
+  const [deleteModal, setDeleteModal]   = useState<{ open: boolean; id: number; name: string }>({ open: false, id: 0, name: "" });
+  const [approveModal, setApproveModal] = useState<{ open: boolean; delId: number; name: string }>({ open: false, delId: 0, name: "" });
+  const [rejectModal, setRejectModal]   = useState<{ open: boolean; delId: number; name: string }>({ open: false, delId: 0, name: "" });
 
-  // Delete modal
-  const [deleteModal, setDeleteModal] = useState<{
-    open: boolean; resourceId: number; resourceName: string;
-  }>({ open: false, resourceId: 0, resourceName: "" });
-
-  // Approve deletion modal
-  const [approveModal, setApproveModal] = useState<{
-    open: boolean; deletionId: number; resourceName: string;
-  }>({ open: false, deletionId: 0, resourceName: "" });
-
-  // Reject deletion modal
-  const [rejectModal, setRejectModal] = useState<{
-    open: boolean; deletionId: number; resourceName: string;
-  }>({ open: false, deletionId: 0, resourceName: "" });
-
-  // ── Filtered resources ────────────────────────────────────────────────────
   const filtered = resources.filter((r) => {
-    const matchFilter =
-      resourceFilter === "all"     ? true :
-      resourceFilter === "active"  ? !r.isDeleted :
-      resourceFilter === "deleted" ? r.isDeleted : true;
+    if (filter === "active"  && r.isDeleted)  return false;
+    if (filter === "deleted" && !r.isDeleted) return false;
+    if (!search) return true;
     const q = search.toLowerCase();
-    const matchSearch =
-      !q ||
-      r.resourceName.toLowerCase().includes(q) ||
-      r.userName.toLowerCase().includes(q) ||
-      r.projectName.toLowerCase().includes(q) ||
-      r.ipAddress.toLowerCase().includes(q);
-    return matchFilter && matchSearch;
+    return r.name.toLowerCase().includes(q) || r.user.toLowerCase().includes(q) || (r.ip ?? "").toLowerCase().includes(q);
   });
-
   const totalPages = Math.ceil(filtered.length / PAGE_SIZE);
   const paginated  = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-  const handleFilterChange = (f: ResourceFilter) => {
-    setResourceFilter(f);
-    setPage(1);
+  const stats = {
+    active:   resources.filter((r) => !r.isDeleted).length,
+    deleted:  resources.filter((r) => r.isDeleted).length,
+    expiring: resources.filter((r) => {
+      if (!r.expiryAt || r.isDeleted) return false;
+      const d = Math.ceil((new Date(r.expiryAt).getTime() - Date.now()) / 86400000);
+      return d >= 0 && d <= 30;
+    }).length,
   };
 
-  const handleRefresh = async () => {
-    await refetch();
-    toast.success("Resources refreshed.");
+  const handleDelete = (reason?: string) => {
+    setResources((rs) => rs.map((r) => r.id === deleteModal.id ? { ...r, isDeleted: true, status: "Deleted" } : r));
+    toast.success(`"${deleteModal.name}" deleted.`);
+    setDeleteModal({ open: false, id: 0, name: "" });
   };
 
-  // ── Stats ─────────────────────────────────────────────────────────────────
-  const activeCount  = resources.filter((r) => !r.isDeleted).length;
-  const deletedCount = resources.filter((r) => r.isDeleted).length;
-  const expiringCount = resources.filter((r) => {
-    if (!r.expiryAt || r.isDeleted) return false;
-    const days = Math.ceil(
-      (new Date(r.expiryAt).getTime() - Date.now()) / 86_400_000
-    );
-    return days >= 0 && days <= 7;
-  }).length;
-
-  // ── Handlers ──────────────────────────────────────────────────────────────
-  const handleDelete = async (reason?: string) => {
-    try {
-      await adminDeleteResource(deleteModal.resourceId, reason);
-      toast.success(`"${deleteModal.resourceName}" deleted.`);
-      setDeleteModal({ open: false, resourceId: 0, resourceName: "" });
-      refetch();
-    } catch {
-      toast.error("Failed to delete resource.");
-    }
+  const handleApproveDel = (comment?: string) => {
+    setDeletions((ds) => ds.filter((d) => d.id !== approveModal.delId));
+    setResources((rs) => rs.map((r) => r.id === deletions.find((d) => d.id === approveModal.delId)?.resourceId ? { ...r, isDeleted: true, status: "Deleted" } : r));
+    toast.success(`Deletion approved for "${approveModal.name}".`);
+    setApproveModal({ open: false, delId: 0, name: "" });
   };
 
-  const handleApproveDeletion = async (comment?: string) => {
-    try {
-      await approveDeletion(approveModal.deletionId, comment);
-      toast.success(`Deletion approved for "${approveModal.resourceName}".`);
-      setApproveModal({ open: false, deletionId: 0, resourceName: "" });
-      refetch();
-    } catch {
-      toast.error("Failed to approve deletion.");
-    }
+  const handleRejectDel = (comment?: string) => {
+    setDeletions((ds) => ds.filter((d) => d.id !== rejectModal.delId));
+    toast.success(`Deletion rejected for "${rejectModal.name}".`);
+    setRejectModal({ open: false, delId: 0, name: "" });
   };
 
-  const handleRejectDeletion = async (comment?: string) => {
-    try {
-      await rejectDeletion(rejectModal.deletionId, comment);
-      toast.success(`Deletion rejected for "${rejectModal.resourceName}".`);
-      setRejectModal({ open: false, deletionId: 0, resourceName: "" });
-      refetch();
-    } catch {
-      toast.error("Failed to reject deletion.");
-    }
-  };
+  /* shared table cell style */
+  const cell: React.CSSProperties = { fontSize: 12, color: "var(--muted)" };
 
-  // ─────────────────────────────────────────────────────────────────────────
   return (
-    <div className="max-w-6xl mx-auto space-y-5">
+    <div className="page-enter" style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+
       {/* Header */}
-      <div className="flex items-center justify-between flex-wrap gap-3">
+      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
         <div>
-          <h1 className="text-white font-mono font-bold text-xl tracking-tight">
-            RESOURCES
-          </h1>
-          <p className="text-zinc-500 text-xs font-mono mt-0.5">
-            Provisioned resources · auto-refreshes every 15s
-          </p>
+          <h1 style={{ fontSize: 22, fontWeight: 600, color: "var(--black)", letterSpacing: "-.02em", marginBottom: 3 }}>Resources</h1>
+          <p style={{ fontSize: 13, color: "var(--muted)" }}>Provisioned VNet resources</p>
         </div>
-        <button
-          onClick={handleRefresh}
-          className="text-zinc-500 hover:text-white font-mono text-xs border border-[#2a2a2a] hover:border-zinc-500 px-3 py-1.5 rounded-lg transition-all"
-        >
-          ↺ REFRESH
+        <button onClick={() => toast.success("Refreshed.")}
+          style={{ fontSize: 12, fontWeight: 500, padding: "7px 14px", borderRadius: "var(--r)", border: "1px solid var(--line)", background: "var(--white)", color: "var(--muted)", cursor: "pointer", fontFamily: "var(--sans)", display: "flex", alignItems: "center", gap: 6 }}>
+          ↺ Refresh
         </button>
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0,1fr))", gap: 10 }}>
         {[
-          { label: "ACTIVE RESOURCES",  value: activeCount,          accent: false                  },
-          { label: "DELETED",           value: deletedCount,          accent: false                  },
-          { label: "EXPIRING ≤7 DAYS",  value: expiringCount,         accent: expiringCount > 0      },
-          { label: "PENDING DELETIONS", value: deletions.length,      accent: deletions.length > 0   },
+          { label: "Active resources",       value: stats.active,   accent: false              },
+          { label: "Expiring within 30 days", value: stats.expiring, accent: stats.expiring > 0 },
+          { label: "Deleted",                value: stats.deleted,  accent: false              },
         ].map((s) => (
-          <div key={s.label} className="bg-[#111] border border-[#1e1e1e] rounded-lg px-4 py-3 text-center">
-            <div className={`text-2xl font-bold font-mono ${s.accent ? "text-[#ff7900]" : "text-white"}`}>
-              {s.value}
-            </div>
-            <div className="text-[10px] font-mono text-zinc-600 mt-0.5 tracking-widest">{s.label}</div>
+          <div key={s.label} style={{ background: s.accent ? "var(--orange-light)" : "var(--white)", border: `1px solid ${s.accent ? "var(--orange-mid)" : "var(--line)"}`, borderRadius: "var(--r2)", padding: "14px 18px", textAlign: "center", boxShadow: "var(--shadow)" }}>
+            <div style={{ fontSize: 26, fontWeight: 600, fontFamily: "var(--mono)", color: s.accent ? "var(--orange-dark)" : "var(--black)", lineHeight: 1, marginBottom: 4 }}>{s.value}</div>
+            <div style={{ fontSize: 11, color: s.accent ? "var(--orange-dark)" : "var(--muted)", opacity: s.accent ? .75 : 1 }}>{s.label}</div>
           </div>
         ))}
       </div>
 
-      {/* ── PENDING DELETIONS ── */}
+      {/* Pending deletions */}
       {deletions.length > 0 && (
-        <div className="bg-[#111] border border-[#ff7900]/20 rounded-xl overflow-hidden">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-[#1e1e1e]">
-            <span className="text-[11px] font-mono text-[#ff7900] tracking-widest font-semibold">
-              PENDING DELETION REQUESTS ({deletions.length})
+        <div style={{ background: "var(--white)", border: "1px solid var(--orange-mid)", borderRadius: "var(--r3)", overflow: "hidden", boxShadow: "var(--shadow)" }}>
+          <div style={{ padding: "12px 18px", borderBottom: "1px solid var(--line2)", background: "var(--orange-light)" }}>
+            <span style={{ fontSize: 13, fontWeight: 600, color: "var(--orange-dark)" }}>
+              Pending deletion requests ({deletions.length})
             </span>
           </div>
 
-          {/* Deletion table header */}
-          <div className="hidden sm:grid grid-cols-12 gap-3 px-4 py-2 bg-[#0a0a0a] border-b border-[#1e1e1e]">
-            {[
-              { label: "RESOURCE",     span: "col-span-4" },
-              { label: "REQUESTED BY", span: "col-span-2" },
-              { label: "REQUESTED AT", span: "col-span-2" },
-              { label: "REASON",       span: "col-span-2" },
-              { label: "ACTIONS",      span: "col-span-2" },
-            ].map((col) => (
-              <div key={col.label} className={`${col.span} text-[10px] font-mono text-zinc-600 tracking-widest`}>
-                {col.label}
-              </div>
+          {/* del head */}
+          <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr 2fr 160px", padding: "9px 16px", background: "var(--bg)", borderBottom: "1px solid var(--line2)" }}>
+            {["Resource","Requested by","Requested at","Reason","Actions"].map((h) => (
+              <span key={h} style={{ fontSize: 10, fontWeight: 500, color: "var(--hint)", textTransform: "uppercase", letterSpacing: ".05em" }}>{h}</span>
             ))}
           </div>
 
           {deletions.map((del) => (
-            <div
-              key={del.deletionId}
-              className="border-b border-[#1a1a1a] last:border-0 hover:bg-[#0d0d0d] transition-colors"
-            >
-              {/* Desktop */}
-              <div className="hidden sm:grid grid-cols-12 gap-3 px-4 py-3 items-center">
-                <div className="col-span-4 font-mono text-xs text-white truncate" title={del.resourceName}>
-                  {del.resourceName}
-                </div>
-                <div className="col-span-2 font-mono text-xs text-zinc-400">{del.requestedBy}</div>
-                <div className="col-span-2 font-mono text-xs text-zinc-500">{formatDateShort(del.requestedAt)}</div>
-                <div className="col-span-2 font-mono text-xs text-zinc-500 truncate" title={del.reason ?? ""}>
-                  {del.reason || "—"}
-                </div>
-                <div className="col-span-2 flex gap-1.5">
-                  <button
-                    onClick={() => setApproveModal({ open: true, deletionId: del.deletionId, resourceName: del.resourceName })}
-                    className="text-[9px] font-mono font-bold text-green-400 hover:text-green-300 border border-green-500/20 hover:border-green-500/40 px-2 py-1 rounded transition-all"
-                  >
-                    ✓ APPROVE
-                  </button>
-                  <button
-                    onClick={() => setRejectModal({ open: true, deletionId: del.deletionId, resourceName: del.resourceName })}
-                    className="text-[9px] font-mono font-bold text-red-400 hover:text-red-300 border border-red-500/20 hover:border-red-500/40 px-2 py-1 rounded transition-all"
-                  >
-                    ✕ REJECT
-                  </button>
-                </div>
-              </div>
-
-              {/* Mobile */}
-              <div className="sm:hidden px-4 py-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-white font-mono text-xs font-semibold truncate">{del.resourceName}</span>
-                  <StatusBadge status={del.status} size="sm" />
-                </div>
-                <div className="text-zinc-500 font-mono text-xs">
-                  {del.requestedBy} · {formatDateShort(del.requestedAt)}
-                </div>
-                {del.reason && (
-                  <div className="text-zinc-600 font-mono text-xs">{del.reason}</div>
-                )}
-                <div className="flex gap-2 pt-1">
-                  <button
-                    onClick={() => setApproveModal({ open: true, deletionId: del.deletionId, resourceName: del.resourceName })}
-                    className="text-[10px] font-mono font-bold text-green-400 border border-green-500/20 px-3 py-1 rounded transition-all"
-                  >
-                    ✓ APPROVE
-                  </button>
-                  <button
-                    onClick={() => setRejectModal({ open: true, deletionId: del.deletionId, resourceName: del.resourceName })}
-                    className="text-[10px] font-mono font-bold text-red-400 border border-red-500/20 px-3 py-1 rounded transition-all"
-                  >
-                    ✕ REJECT
-                  </button>
-                </div>
+            <div key={del.id} style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr 2fr 160px", padding: "11px 16px", borderBottom: "1px solid var(--line2)", alignItems: "center" }}
+              onMouseEnter={(e) => (e.currentTarget.style.background = "var(--bg)")}
+              onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}>
+              <span style={{ fontSize: 13, fontWeight: 500, color: "var(--black)" }}>{del.name}</span>
+              <span style={cell}>{del.requestedBy}</span>
+              <span style={cell}>{formatDateShort(del.requestedAt)}</span>
+              <span style={{ ...cell, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={del.reason}>{del.reason || "—"}</span>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button onClick={() => setApproveModal({ open: true, delId: del.id, name: del.name })}
+                  style={{ fontSize: 11, fontWeight: 500, padding: "4px 10px", borderRadius: "var(--r)", border: "1px solid var(--green-border)", background: "var(--green-bg)", color: "var(--green)", cursor: "pointer", fontFamily: "var(--sans)" }}>
+                  Approve
+                </button>
+                <button onClick={() => setRejectModal({ open: true, delId: del.id, name: del.name })}
+                  style={{ fontSize: 11, fontWeight: 500, padding: "4px 10px", borderRadius: "var(--r)", border: "1px solid var(--red-border)", background: "var(--red-bg)", color: "var(--red)", cursor: "pointer", fontFamily: "var(--sans)" }}>
+                  Reject
+                </button>
               </div>
             </div>
           ))}
         </div>
       )}
 
-      {/* ── RESOURCES TABLE ── */}
-      <div>
-        {/* Filter + search */}
-        <div className="flex flex-col sm:flex-row gap-3 mb-3">
-          <div className="flex gap-1.5">
-            {(["active", "all", "deleted"] as ResourceFilter[]).map((f) => (
-              <button
-                key={f}
-                onClick={() => handleFilterChange(f)}
-                className={`text-[10px] font-mono px-3 py-1.5 rounded-lg border transition-all ${
-                  resourceFilter === f
-                    ? "bg-[#ff7900] border-[#ff7900] text-black font-bold"
-                    : "border-[#2a2a2a] text-zinc-500 hover:text-white hover:border-zinc-500"
-                }`}
-              >
-                {f.toUpperCase()}
+      {/* Resources table */}
+      <div style={{ background: "var(--white)", border: "1px solid var(--line)", borderRadius: "var(--r3)", boxShadow: "var(--shadow)", overflow: "hidden" }}>
+
+        {/* Toolbar */}
+        <div style={{ padding: "13px 16px", borderBottom: "1px solid var(--line2)", display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+          <div style={{ display: "flex", gap: 6 }}>
+            {(["active","all","deleted"] as Filter[]).map((f) => (
+              <button key={f} onClick={() => { setFilter(f); setPage(1); }}
+                style={{ fontSize: 11, fontWeight: 500, padding: "5px 12px", borderRadius: 20, border: `1px solid ${filter === f ? "var(--orange)" : "var(--line)"}`, background: filter === f ? "var(--orange)" : "transparent", color: filter === f ? "#fff" : "var(--muted)", cursor: "pointer", transition: "all .12s", fontFamily: "var(--sans)", textTransform: "capitalize" }}>
+                {f}
               </button>
             ))}
           </div>
-          <input
-            value={search}
-            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-            placeholder="Search resource, user, IP..."
-            className="sm:ml-auto w-full sm:w-64 bg-[#0d0d0d] border border-[#2a2a2a] rounded-lg px-3 py-1.5 text-sm text-white font-mono placeholder:text-zinc-700 focus:outline-none focus:border-[#ff7900] transition-colors"
-          />
+          <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8, background: "var(--bg)", border: "1px solid var(--line)", borderRadius: "var(--r)", padding: "7px 12px" }}>
+            <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24" style={{ color: "var(--hint)", flexShrink: 0 }}><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" /></svg>
+            <input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Search name, IP, user…"
+              style={{ border: "none", background: "transparent", outline: "none", fontSize: 12, color: "var(--text)", fontFamily: "var(--sans)", width: 190 }} />
+          </div>
         </div>
 
-        {/* Table */}
-        <div className="bg-[#111] border border-[#1e1e1e] rounded-xl overflow-hidden">
-          {/* Header */}
-          <div className="hidden xl:grid grid-cols-12 gap-3 px-4 py-2.5 bg-[#0a0a0a] border-b border-[#1e1e1e]">
-            {[
-              { label: "RESOURCE NAME", span: "col-span-3" },
-              { label: "USER",          span: "col-span-1" },
-              { label: "ENV",           span: "col-span-1" },
-              { label: "IP / CIDR",     span: "col-span-2" },
-              { label: "TF STATE",      span: "col-span-1" },
-              { label: "STATUS",        span: "col-span-1" },
-              { label: "ALLOCATED",     span: "col-span-1" },
-              { label: "EXPIRY",        span: "col-span-1" },
-              { label: "ACTION",        span: "col-span-1" },
-            ].map((col) => (
-              <div key={col.label} className={`${col.span} text-[10px] font-mono text-zinc-600 tracking-widest`}>
-                {col.label}
+        {/* Head */}
+        <div style={{ display: "grid", gridTemplateColumns: "1.5fr 1fr 72px 120px 110px 110px 80px", padding: "9px 16px", background: "var(--bg)", borderBottom: "1px solid var(--line2)" }}>
+          {["Resource name","IP / CIDR","Env","Status","Allocated","Expiry","Action"].map((h) => (
+            <span key={h} style={{ fontSize: 10, fontWeight: 500, color: "var(--hint)", textTransform: "uppercase", letterSpacing: ".05em" }}>{h}</span>
+          ))}
+        </div>
+
+        {paginated.length === 0 ? (
+          <div style={{ textAlign: "center", padding: "48px 16px" }}>
+            <div style={{ fontSize: 28, opacity: .3, marginBottom: 10 }}>⊙</div>
+            <p style={{ fontSize: 13, color: "var(--muted)" }}>No resources found</p>
+          </div>
+        ) : paginated.map((r) => {
+          const expiry = getExpiryDisplay(r.expiryAt);
+          const expiryColor = expiry.className?.includes("red") ? "var(--red)" : expiry.className?.includes("amber") ? "var(--amber)" : "var(--muted)";
+          return (
+            <div key={r.id}
+              style={{ display: "grid", gridTemplateColumns: "1.5fr 1fr 72px 120px 110px 110px 80px", padding: "12px 16px", borderBottom: "1px solid var(--line2)", alignItems: "center", opacity: r.isDeleted ? .5 : 1, background: r.isDeleted ? "var(--bg)" : "transparent", transition: "background .1s" }}
+              onMouseEnter={(e) => { if (!r.isDeleted) e.currentTarget.style.background = "var(--bg)"; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = r.isDeleted ? "var(--bg)" : "transparent"; }}>
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 500, color: "var(--black)" }}>{r.name}</div>
+                <div style={{ fontSize: 11, color: "var(--hint)", marginTop: 1 }}>{r.project} · {r.user}</div>
               </div>
-            ))}
-          </div>
-
-          {loading ? (
-            <div className="space-y-px">
-              {[1, 2, 3, 4, 5].map((i) => (
-                <div key={i} className="h-14 bg-[#0d0d0d] animate-pulse border-b border-[#1a1a1a]" />
-              ))}
+              <span style={{ fontSize: 12, fontFamily: "var(--mono)", color: "var(--muted)" }}>{r.ip || "—"}</span>
+              <span style={{ fontSize: 11, padding: "2px 8px", borderRadius: 4, background: "var(--bg)", border: "1px solid var(--line)", color: "var(--muted)", fontFamily: "var(--mono)", display: "inline-block", width: "fit-content" }}>
+                {r.env.slice(0,4).toUpperCase()}
+              </span>
+              <StatusBadge status={r.status} size="sm" />
+              <span style={cell}>{r.allocatedAt ? formatDateShort(r.allocatedAt) : "—"}</span>
+              <span style={{ fontSize: 12, color: expiryColor, fontWeight: expiryColor !== "var(--muted)" ? 500 : 400 }}>
+                {r.expiryAt ? expiry.label : "No expiry"}
+              </span>
+              <div>
+                {!r.isDeleted ? (
+                  <button onClick={() => setDeleteModal({ open: true, id: r.id, name: r.name })}
+                    style={{ fontSize: 11, fontWeight: 500, padding: "4px 10px", borderRadius: "var(--r)", border: "1px solid var(--red-border)", background: "var(--white)", color: "var(--red)", cursor: "pointer", fontFamily: "var(--sans)", transition: "background .12s" }}
+                    onMouseEnter={(e) => (e.currentTarget.style.background = "var(--red-bg)")}
+                    onMouseLeave={(e) => (e.currentTarget.style.background = "var(--white)")}>
+                    Delete
+                  </button>
+                ) : <span style={{ fontSize: 11, color: "var(--hint)" }}>Deleted</span>}
+              </div>
             </div>
-          ) : error ? (
-            <div className="text-center py-12">
-              <p className="text-red-400 font-mono text-sm">{error}</p>
-              <button onClick={refetch} className="text-[#ff7900] font-mono text-xs mt-2 hover:underline">
-                Try again
-              </button>
-            </div>
-          ) : paginated.length === 0 ? (
-            <div className="text-center py-16">
-              <p className="text-zinc-500 font-mono text-sm">No resources found</p>
-              {search && (
-                <button
-                  onClick={() => setSearch("")}
-                  className="text-[#ff7900] font-mono text-xs mt-2 hover:underline"
-                >
-                  Clear search
-                </button>
-              )}
-            </div>
-          ) : (
-            paginated.map((r) => {
-              const expiry = getExpiryDisplay(r.expiryAt);
-              const isExpiringSoon = !r.isDeleted && r.expiryAt && (() => {
-                const days = Math.ceil(
-                  (new Date(r.expiryAt!).getTime() - Date.now()) / 86_400_000
-                );
-                return days >= 0 && days <= 7;
-              })();
-
-              return (
-                <div
-                  key={r.resourceId}
-                  className={`border-b border-[#1a1a1a] last:border-0 transition-colors ${
-                    r.isDeleted
-                      ? "opacity-50 bg-[#0a0a0a]"
-                      : isExpiringSoon
-                      ? "bg-red-500/3 hover:bg-red-500/5"
-                      : "hover:bg-[#0d0d0d]"
-                  }`}
-                >
-                  {/* Desktop row */}
-                  <div className="hidden xl:grid grid-cols-12 gap-3 px-4 py-3 items-center">
-                    <div className="col-span-3 min-w-0">
-                      <div className="font-mono text-xs text-white truncate" title={r.resourceName}>
-                        {r.resourceName}
-                      </div>
-                      <div className="font-mono text-[10px] text-zinc-600 mt-0.5">
-                        {r.projectName}
-                      </div>
-                    </div>
-                    <div className="col-span-1 font-mono text-xs text-zinc-400 truncate">
-                      {r.userName}
-                    </div>
-                    <div className="col-span-1 font-mono text-xs text-zinc-400">
-                      {r.environment}
-                    </div>
-                    <div className="col-span-2 font-mono text-xs text-zinc-300">
-                      {r.ipAddress}
-                    </div>
-                    <div className="col-span-1 font-mono text-xs text-zinc-500">
-                      {r.tfState ?? "—"}
-                    </div>
-                    <div className="col-span-1">
-                      <StatusBadge status={r.requestStatus} size="sm" />
-                    </div>
-                    <div className="col-span-1 font-mono text-xs text-zinc-600">
-                      {formatDateShort(r.allocatedAt)}
-                    </div>
-                    <div className={`col-span-1 font-mono text-xs ${expiry.className}`}>
-                      {expiry.label}
-                    </div>
-                    <div className="col-span-1">
-                      {!r.isDeleted ? (
-                        <button
-                          onClick={() => setDeleteModal({
-                            open: true,
-                            resourceId: r.resourceId,
-                            resourceName: r.resourceName,
-                          })}
-                          className="text-[9px] font-mono font-bold text-red-400 hover:text-red-300 border border-red-500/20 hover:border-red-500/40 px-2 py-1 rounded transition-all whitespace-nowrap"
-                        >
-                          DELETE
-                        </button>
-                      ) : (
-                        <span className="text-[10px] font-mono text-zinc-700">deleted</span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Mobile / tablet row */}
-                  <div className="xl:hidden px-4 py-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div className="min-w-0">
-                        <div className="text-white font-mono text-xs font-semibold truncate">
-                          {r.resourceName}
-                        </div>
-                        <div className="text-zinc-600 font-mono text-[10px] mt-0.5">
-                          {r.projectName} · {r.userName}
-                        </div>
-                      </div>
-                      <StatusBadge status={r.requestStatus} size="sm" />
-                    </div>
-                    <div className="flex items-center gap-3 flex-wrap">
-                      <span className="text-zinc-400 font-mono text-xs">{r.ipAddress}</span>
-                      <span className="text-zinc-500 font-mono text-xs">{r.environment}</span>
-                      <span className="text-zinc-600 font-mono text-xs">{formatDateShort(r.allocatedAt)}</span>
-                      <span className={`font-mono text-xs ${expiry.className}`}>{expiry.label}</span>
-                    </div>
-                    {!r.isDeleted && (
-                      <button
-                        onClick={() => setDeleteModal({
-                          open: true,
-                          resourceId: r.resourceId,
-                          resourceName: r.resourceName,
-                        })}
-                        className="text-[10px] font-mono font-bold text-red-400 border border-red-500/20 px-3 py-1 rounded transition-all"
-                      >
-                        DELETE NOW
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
+          );
+        })}
 
         {/* Pagination */}
         {totalPages > 1 && (
-          <div className="flex items-center justify-between mt-4">
-            <span className="text-zinc-600 font-mono text-xs">
-              {filtered.length} resources · page {page} of {totalPages}
-            </span>
-            <div className="flex gap-2">
-              <button
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                disabled={page === 1}
-                className="text-xs font-mono text-zinc-400 hover:text-white border border-[#2a2a2a] hover:border-zinc-500 px-3 py-1.5 rounded-lg disabled:opacity-30 disabled:cursor-not-allowed transition-all"
-              >
-                ← PREV
-              </button>
-              <button
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                disabled={page === totalPages}
-                className="text-xs font-mono text-zinc-400 hover:text-white border border-[#2a2a2a] hover:border-zinc-500 px-3 py-1.5 rounded-lg disabled:opacity-30 disabled:cursor-not-allowed transition-all"
-              >
-                NEXT →
-              </button>
+          <div style={{ padding: "12px 16px", borderTop: "1px solid var(--line2)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <span style={{ fontSize: 12, color: "var(--muted)" }}>{filtered.length} resources · page {page} of {totalPages}</span>
+            <div style={{ display: "flex", gap: 6 }}>
+              <button disabled={page === 1} onClick={() => setPage((p) => p - 1)}
+                style={{ fontSize: 12, padding: "6px 12px", borderRadius: "var(--r)", border: "1px solid var(--line)", background: "var(--white)", color: "var(--muted)", cursor: page === 1 ? "not-allowed" : "pointer", opacity: page === 1 ? .4 : 1, fontFamily: "var(--sans)" }}>← Prev</button>
+              <button disabled={page === totalPages} onClick={() => setPage((p) => p + 1)}
+                style={{ fontSize: 12, padding: "6px 12px", borderRadius: "var(--r)", border: "1px solid var(--line)", background: "var(--white)", color: "var(--muted)", cursor: page === totalPages ? "not-allowed" : "pointer", opacity: page === totalPages ? .4 : 1, fontFamily: "var(--sans)" }}>Next →</button>
             </div>
           </div>
         )}
       </div>
 
-      {/* ── Modals ── */}
-      <ConfirmModal
-        isOpen={deleteModal.open}
-        title="Delete Resource"
-        message={`Permanently delete "${deleteModal.resourceName}"? This will soft-delete the resource and notify the owner by email.`}
-        confirmLabel="Delete"
-        danger
-        withInput
-        inputLabel="Reason (optional)"
-        inputPlaceholder="e.g. Decommissioned as part of Q1 cleanup"
-        onConfirm={handleDelete}
-        onCancel={() => setDeleteModal({ open: false, resourceId: 0, resourceName: "" })}
-      />
+      {/* Modals */}
+      <ConfirmModal isOpen={deleteModal.open} title="Delete resource" danger withInput
+        message={`Permanently delete "${deleteModal.name}"? The owner will be notified.`}
+        confirmLabel="Delete resource" inputLabel="Reason (optional)" inputPlaceholder="e.g. Decommissioned as part of Q1 cleanup"
+        onConfirm={handleDelete} onCancel={() => setDeleteModal({ open: false, id: 0, name: "" })} />
 
-      <ConfirmModal
-        isOpen={approveModal.open}
-        title="Approve Deletion Request"
-        message={`Approve the deletion request for "${approveModal.resourceName}"? The resource will be decommissioned and the user notified.`}
-        confirmLabel="Approve Deletion"
-        withInput
-        inputLabel="Comment (optional)"
-        inputPlaceholder="e.g. Confirmed — resource decommissioned"
-        onConfirm={handleApproveDeletion}
-        onCancel={() => setApproveModal({ open: false, deletionId: 0, resourceName: "" })}
-      />
+      <ConfirmModal isOpen={approveModal.open} title="Approve deletion request" withInput
+        message={`Approve deletion of "${approveModal.name}"? The resource will be decommissioned.`}
+        confirmLabel="Approve deletion" inputLabel="Comment (optional)" inputPlaceholder="e.g. Confirmed — resource decommissioned"
+        onConfirm={handleApproveDel} onCancel={() => setApproveModal({ open: false, delId: 0, name: "" })} />
 
-      <ConfirmModal
-        isOpen={rejectModal.open}
-        title="Reject Deletion Request"
-        message={`Reject the deletion request for "${rejectModal.resourceName}"? The resource will remain active and the user will be notified.`}
-        confirmLabel="Reject"
-        danger
-        withInput
-        inputLabel="Reason (optional)"
-        inputPlaceholder="e.g. Resource still in use by another team"
-        onConfirm={handleRejectDeletion}
-        onCancel={() => setRejectModal({ open: false, deletionId: 0, resourceName: "" })}
-      />
+      <ConfirmModal isOpen={rejectModal.open} title="Reject deletion request" danger withInput
+        message={`Reject the deletion request for "${rejectModal.name}"? The resource stays active.`}
+        confirmLabel="Reject" inputLabel="Reason (optional)" inputPlaceholder="e.g. Resource still in use"
+        onConfirm={handleRejectDel} onCancel={() => setRejectModal({ open: false, delId: 0, name: "" })} />
     </div>
   );
 }

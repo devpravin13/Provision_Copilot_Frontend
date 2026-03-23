@@ -1,119 +1,109 @@
+/**
+ * context/AuthContext.tsx
+ *
+ * Single source of truth for auth state.
+ * Mock credentials are built-in here — no backend needed.
+ *
+ * Credentials:
+ *   admin@obi.com  /  Admin@123  → role: Admin
+ *   user@obi.com   /  User@123   → role: User
+ */
+
 import {
   createContext,
   useState,
-  useEffect,
-  useRef,
+  useCallback,
   type ReactNode,
 } from "react";
-import { jwtDecode } from "jwt-decode";
-import axiosInstance from "../api/axios";
 
+/* ── Types ─────────────────────────────────── */
 export interface AuthUser {
-  token:  string;
-  userId: number;
-  name:   string;
-  role:   string;
+  id:    number;
+  name:  string;
+  email: string;
+  role:  "Admin" | "User";
+  token: string;
 }
 
-interface JwtPayload { exp: number; }
-
-interface AuthContextType {
+export interface AuthCtxValue {
+  user:      AuthUser | null;
   token:     string | null;
-  userId:    number | null;
   name:      string | null;
-  role:      string | null;
+  role:      "Admin" | "User" | null;
   isLoading: boolean;
   login:     (user: AuthUser) => void;
   logout:    () => void;
 }
 
-export const AuthContext = createContext<AuthContextType | null>(null);
+/* ── Mock user table ────────────────────────── */
+const MOCK_USERS: Array<Omit<AuthUser, "token"> & { password: string }> = [
+  { id: 1, name: "Alice",  email: "admin@obi.com", password: "Admin@123", role: "Admin" },
+  { id: 2, name: "Reza",   email: "user@obi.com",  password: "User@123",  role: "User"  },
+];
 
+/**
+ * Validate credentials and return an AuthUser on success, null on failure.
+ * Replace this function body with a real API call when your DB is ready.
+ */
+export function mockLogin(email: string, password: string): AuthUser | null {
+  const found = MOCK_USERS.find(
+    (u) =>
+      u.email.toLowerCase() === email.toLowerCase() &&
+      u.password === password
+  );
+  if (!found) return null;
+  const { password: _pw, ...rest } = found;
+  return { ...rest, token: `mock-token-${rest.id}-${Date.now()}` };
+}
+
+/* ── localStorage helpers ───────────────────── */
+const STORAGE_KEY = "pc_auth_user";
+
+function readStorage(): AuthUser | null {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
+/* ── Context ────────────────────────────────── */
+export const AuthContext = createContext<AuthCtxValue>({
+  user:      null,
+  token:     null,
+  name:      null,
+  role:      null,
+  isLoading: false,
+  login:     () => {},
+  logout:    () => {},
+});
+
+/* ── Provider ───────────────────────────────── */
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [token,     setToken]     = useState<string | null>(null);
-  const [userId,    setUserId]    = useState<number | null>(null);
-  const [name,      setName]      = useState<string | null>(null);
-  const [role,      setRole]      = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const expiryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(() => readStorage());
 
-  const clearAuth = () => {
-    localStorage.clear();
-    delete axiosInstance.defaults.headers.common["Authorization"];
-    setToken(null);
-    setUserId(null);
-    setName(null);
-    setRole(null);
-  };
-
-  const scheduleAutoLogout = (token: string) => {
-    if (expiryTimer.current) clearTimeout(expiryTimer.current);
-    try {
-      const decoded = jwtDecode<JwtPayload>(token);
-      const msLeft  = decoded.exp * 1000 - Date.now();
-      if (msLeft <= 0) {
-        clearAuth();
-        return;
-      }
-      expiryTimer.current = setTimeout(() => {
-        clearAuth();
-        window.location.href = "/login";
-      }, msLeft);
-    } catch {
-      clearAuth();
-    }
-  };
-
-  useEffect(() => {
-    const storedToken = localStorage.getItem("token");
-    if (storedToken) {
-      try {
-        const decoded = jwtDecode<JwtPayload>(storedToken);
-        if (decoded.exp * 1000 > Date.now()) {
-          setToken(storedToken);
-          setUserId(Number(localStorage.getItem("userId")));
-          setName(localStorage.getItem("name"));
-          setRole(localStorage.getItem("role"));
-          axiosInstance.defaults.headers.common["Authorization"] =
-            `Bearer ${storedToken}`;
-          scheduleAutoLogout(storedToken);
-        } else {
-          localStorage.clear();
-        }
-      } catch {
-        localStorage.clear();
-      }
-    }
-    setIsLoading(false);
-    return () => {
-      if (expiryTimer.current) clearTimeout(expiryTimer.current);
-    };
+  const login = useCallback((u: AuthUser) => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(u));
+    setUser(u);
   }, []);
 
-  const login = (user: AuthUser) => {
-    localStorage.setItem("token",  user.token);
-    localStorage.setItem("userId", String(user.userId));
-    localStorage.setItem("name",   user.name);
-    localStorage.setItem("role",   user.role);
-    setToken(user.token);
-    setUserId(user.userId);
-    setName(user.name);
-    setRole(user.role);
-    axiosInstance.defaults.headers.common["Authorization"] =
-      `Bearer ${user.token}`;
-    scheduleAutoLogout(user.token);
-  };
+  const logout = useCallback(() => {
+    localStorage.removeItem(STORAGE_KEY);
+    setUser(null);
+  }, []);
 
-  const logout = () => {
-    if (expiryTimer.current) clearTimeout(expiryTimer.current);
-    clearAuth();
-    window.location.href = "/login";
+  const value: AuthCtxValue = {
+    user,
+    token:     user?.token ?? null,
+    name:      user?.name  ?? null,
+    role:      user?.role  ?? null,
+    isLoading: false,
+    login,
+    logout,
   };
 
   return (
-    <AuthContext.Provider
-      value={{ token, userId, name, role, isLoading, login, logout }}
-    >
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

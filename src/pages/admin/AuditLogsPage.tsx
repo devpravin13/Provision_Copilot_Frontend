@@ -1,384 +1,249 @@
-import { useState, useEffect, useCallback } from "react";
-import { getAuditLogs, type AuditLog } from "../../api/audit";
+import { useState, useMemo } from "react";
 import { formatDate } from "../../utils/dates";
-import toast from "react-hot-toast";
 
-const ENTITY_TYPES = [
-  "All",
-  "User",
-  "VNet",
-  "Request",
-  "PipelineRun",
-  "DeletionRequest",
-  "ProvisionedResource",
-  "Project",
+/* ─── Mock data ─── */
+const MOCK_LOGS = [
+  { id: 1,  entityType: "Request",  entityId: 103, action: "Created",      performedBy: "alice.tan",  timestamp: "2026-03-22T14:00:00Z", comment: "New UAT VNet request submitted." },
+  { id: 2,  entityType: "Request",  entityId: 102, action: "Approved",     performedBy: "admin",      timestamp: "2026-03-20T10:00:00Z", comment: "Looks good, provisioning started." },
+  { id: 3,  entityType: "Resource", entityId: 1,   action: "Created",      performedBy: "system",     timestamp: "2026-03-10T12:00:00Z", comment: "Auto-provisioned via pipeline run #8821234." },
+  { id: 4,  entityType: "Request",  entityId: 104, action: "Approved",     performedBy: "admin",      timestamp: "2026-03-18T13:00:00Z", comment: "Approved for production." },
+  { id: 5,  entityType: "Request",  entityId: 105, action: "Rejected",     performedBy: "admin",      timestamp: "2026-03-15T16:00:00Z", comment: "Address space conflict with existing VNet." },
+  { id: 6,  entityType: "Resource", entityId: 5,   action: "Deleted",      performedBy: "alice.tan",  timestamp: "2026-03-12T09:00:00Z", comment: "Decommissioned — project ended." },
+  { id: 7,  entityType: "User",     entityId: 2,   action: "Created",      performedBy: "system",     timestamp: "2026-03-01T08:00:00Z", comment: "New user registered." },
+  { id: 8,  entityType: "Request",  entityId: 101, action: "Completed",    performedBy: "pipeline",   timestamp: "2026-02-28T15:30:00Z", comment: "VNet provisioned successfully." },
+  { id: 9,  entityType: "Resource", entityId: 3,   action: "Updated",      performedBy: "admin",      timestamp: "2026-02-20T11:00:00Z", comment: "Expiry date extended by 60 days." },
+  { id: 10, entityType: "Request",  entityId: 99,  action: "Failed",       performedBy: "pipeline",   timestamp: "2026-02-15T14:00:00Z", comment: "Terraform error: quota exceeded." },
 ];
 
-const ACTION_COLORS: Record<string, string> = {
-  Created:      "bg-green-500/10 text-green-400 border border-green-500/20",
-  Approved:     "bg-blue-500/10 text-blue-400 border border-blue-500/20",
-  Rejected:     "bg-red-500/10 text-red-400 border border-red-500/20",
-  Deleted:      "bg-zinc-500/10 text-zinc-500 border border-zinc-500/20",
-  AdminDeleted: "bg-red-500/10 text-red-400 border border-red-500/20",
-  Failed:       "bg-red-500/10 text-red-400 border border-red-500/20",
-  Completed:    "bg-green-500/10 text-green-400 border border-green-500/20",
-  Updated:      "bg-yellow-500/10 text-yellow-400 border border-yellow-500/20",
+const ENTITY_TYPES = ["All", "Request", "Resource", "User"];
+
+const ACTION_STYLES: Record<string, { bg: string; color: string }> = {
+  Created:   { bg: "var(--green-bg)",  color: "var(--green)"  },
+  Approved:  { bg: "var(--blue-bg)",   color: "var(--blue)"   },
+  Rejected:  { bg: "var(--red-bg)",    color: "var(--red)"    },
+  Deleted:   { bg: "#f0ede8",          color: "var(--hint)"   },
+  Updated:   { bg: "var(--amber-bg)",  color: "var(--amber)"  },
+  Completed: { bg: "var(--green-bg)",  color: "var(--green)"  },
+  Failed:    { bg: "var(--red-bg)",    color: "var(--red)"    },
 };
 
 const ENTITY_COLORS: Record<string, string> = {
-  User:                "text-purple-400",
-  VNet:                "text-blue-400",
-  Request:             "text-orange-400",
-  PipelineRun:         "text-cyan-400",
-  DeletionRequest:     "text-red-400",
-  ProvisionedResource: "text-green-400",
-  Project:             "text-yellow-400",
+  Request:  "var(--orange-dark)",
+  Resource: "var(--green)",
+  User:     "var(--purple)",
+  VNet:     "var(--blue)",
 };
 
-function ActionBadge({ action }: { action: string }) {
-  const cls = ACTION_COLORS[action] ??
-    "bg-zinc-500/10 text-zinc-400 border border-zinc-500/20";
-  return (
-    <span className={`inline-flex items-center font-mono text-[10px] px-2 py-0.5 rounded-full ${cls}`}>
-      {action}
-    </span>
-  );
-}
-
-function EntityTag({ type, id }: { type: string; id: number }) {
-  const color = ENTITY_COLORS[type] ?? "text-zinc-400";
-  return (
-    <span className={`font-mono text-xs ${color}`}>
-      {type} <span className="text-zinc-600">#{id}</span>
-    </span>
-  );
-}
+const PAGE_SIZE = 10;
 
 export default function AuditLogsPage() {
-  const [logs, setLogs]         = useState<AuditLog[]>([]);
-  const [loading, setLoading]   = useState(true);
-  const [error, setError]       = useState("");
-  const [currentPage, setCurrentPage] = useState(1);
-  const [totalPages, setTotalPages]   = useState(1);
-  const [total, setTotal]             = useState(0);
-  const PAGE_SIZE = 20;
+  const [entityFilter, setEntityFilter] = useState("All");
+  const [search, setSearch]             = useState("");
+  const [fromDate, setFromDate]         = useState("");
+  const [toDate, setToDate]             = useState("");
+  const [page, setPage]                 = useState(1);
 
-  // Filters
-  const [entityType, setEntityType] = useState("All");
-  const [search, setSearch]         = useState("");
-  const [fromDate, setFromDate]     = useState("");
-  const [toDate, setToDate]         = useState("");
+  const filtered = useMemo(() => {
+    return MOCK_LOGS.filter((log) => {
+      if (entityFilter !== "All" && log.entityType !== entityFilter) return false;
+      if (fromDate && log.timestamp < fromDate) return false;
+      if (toDate   && log.timestamp > toDate + "T23:59:59Z") return false;
+      if (!search) return true;
+      const q = search.toLowerCase();
+      return (
+        log.entityType.toLowerCase().includes(q) ||
+        log.action.toLowerCase().includes(q) ||
+        log.performedBy.toLowerCase().includes(q) ||
+        (log.comment ?? "").toLowerCase().includes(q) ||
+        String(log.entityId).includes(q)
+      );
+    });
+  }, [entityFilter, search, fromDate, toDate]);
 
-  const fetchLogs = useCallback(async (p = 1) => {
-    setLoading(true);
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const params: Record<string, any> = {
-        page:     p,
-        pageSize: PAGE_SIZE,
-      };
-      if (entityType !== "All") params.entityType = entityType;
-      if (fromDate) params.from = fromDate;
-      if (toDate)   params.to   = toDate;
+  const totalPages = Math.ceil(filtered.length / PAGE_SIZE);
+  const paginated  = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-      const res = await getAuditLogs(params);
-      setLogs(res.logs);
-      setCurrentPage(res.page);
-      setTotalPages(res.totalPages);
-      setTotal(res.total);
-      setError("");
-    } catch {
-      setError("Failed to load audit logs.");
-    } finally {
-      setLoading(false);
-    }
-  }, [entityType, fromDate, toDate]);
+  const hasFilters = entityFilter !== "All" || search || fromDate || toDate;
 
-  useEffect(() => {
-    fetchLogs(1);
-  }, [fetchLogs]);
-
-  const handleRefresh = async () => {
-    await fetchLogs(currentPage);
-    toast.success("Audit logs refreshed.");
-  };
-
-  const handleApplyFilters = () => {
-    fetchLogs(1);
-  };
-
-  const handleClearFilters = () => {
-    setEntityType("All");
+  const clearFilters = () => {
+    setEntityFilter("All");
     setSearch("");
     setFromDate("");
     setToDate("");
+    setPage(1);
   };
 
-  // Client-side search (on already-loaded page)
-  const filtered = logs.filter((log) => {
-    if (!search) return true;
-    const q = search.toLowerCase();
-    return (
-      log.entityType?.toLowerCase().includes(q) ||
-      log.action?.toLowerCase().includes(q) ||
-      (log.performedBy ?? "").toLowerCase().includes(q) ||
-      (log.comments ?? "").toLowerCase().includes(q) ||
-      String(log.entityId).includes(q)
-    );
-  });
-
-  const hasActiveFilters = entityType !== "All" || search || fromDate || toDate;
+  const inputSt: React.CSSProperties = {
+    height: 36, width: "100%", background: "var(--white)",
+    border: "1px solid var(--line)", borderRadius: "var(--r)",
+    padding: "0 12px", fontSize: 13, color: "var(--text)",
+    outline: "none", fontFamily: "var(--sans)",
+    transition: "border-color .15s, box-shadow .15s",
+  };
 
   return (
-    <div className="max-w-6xl mx-auto space-y-5">
+    <div className="page-enter" style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+
       {/* Header */}
-      <div className="flex items-center justify-between flex-wrap gap-3">
+      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
         <div>
-          <h1 className="text-white font-mono font-bold text-xl tracking-tight">
-            AUDIT LOGS
-          </h1>
-          <p className="text-zinc-500 text-xs font-mono mt-0.5">
-            {total} total entries · page {currentPage} of {totalPages}
-          </p>
+          <h1 style={{ fontSize: 22, fontWeight: 600, color: "var(--black)", letterSpacing: "-.02em", marginBottom: 3 }}>Audit logs</h1>
+          <p style={{ fontSize: 13, color: "var(--muted)" }}>{MOCK_LOGS.length} total entries</p>
         </div>
-        <button
-          onClick={handleRefresh}
-          className="text-zinc-500 hover:text-white font-mono text-xs border border-[#2a2a2a] hover:border-zinc-500 px-3 py-1.5 rounded-lg transition-all"
-        >
-          ↺ REFRESH
-        </button>
       </div>
 
-      {/* Filters */}
-      <div className="bg-[#111] border border-[#1e1e1e] rounded-xl p-4 space-y-3">
-        <p className="text-[10px] font-mono text-zinc-600 tracking-widest">FILTERS</p>
+      {/* Filter card */}
+      <div style={{ background: "var(--white)", border: "1px solid var(--line)", borderRadius: "var(--r3)", padding: "18px 20px", boxShadow: "var(--shadow)" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
+          <span style={{ width: 3, height: 14, background: "var(--orange)", borderRadius: 2 }} />
+          <span style={{ fontSize: 12, fontWeight: 600, color: "var(--orange)" }}>Filters</span>
+        </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1.5fr 1fr 1fr", gap: 14, alignItems: "end" }}>
+
           {/* Entity type */}
-          <div className="relative">
-            <select
-              value={entityType}
-              onChange={(e) => setEntityType(e.target.value)}
-              className="w-full bg-[#0d0d0d] border border-[#2a2a2a] rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-[#ff7900] transition-colors appearance-none"
-            >
-              {ENTITY_TYPES.map((t) => (
-                <option key={t} value={t}>{t}</option>
-              ))}
-            </select>
-            <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-zinc-600 text-xs">▾</div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--text)" }}>Entity type</label>
+            <div style={{ position: "relative" }}>
+              <select value={entityFilter} onChange={(e) => { setEntityFilter(e.target.value); setPage(1); }}
+                style={{ ...inputSt, appearance: "none", paddingRight: 28, cursor: "pointer" }}
+                onFocus={(e) => { e.target.style.borderColor="var(--orange)"; e.target.style.boxShadow="0 0 0 3px rgba(255,121,0,0.1)"; }}
+                onBlur={(e)  => { e.target.style.borderColor="var(--line)"; e.target.style.boxShadow="none"; }}>
+                {ENTITY_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+              </select>
+              <span style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", pointerEvents: "none", color: "var(--hint)", fontSize: 11 }}>▾</span>
+            </div>
           </div>
 
           {/* Search */}
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search action, entity, user..."
-            className="w-full bg-[#0d0d0d] border border-[#2a2a2a] rounded-lg px-3 py-2 text-sm text-white font-mono placeholder:text-zinc-700 focus:outline-none focus:border-[#ff7900] transition-colors"
-          />
+          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--text)" }}>Search</label>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, background: "var(--white)", border: "1px solid var(--line)", borderRadius: "var(--r)", padding: "0 12px", height: 36 }}>
+              <svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24" style={{ color: "var(--hint)", flexShrink: 0 }}><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" /></svg>
+              <input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Action, entity, user…"
+                style={{ border: "none", background: "transparent", outline: "none", fontSize: 13, color: "var(--text)", fontFamily: "var(--sans)", flex: 1 }} />
+            </div>
+          </div>
 
           {/* From date */}
-          <input
-            type="date"
-            value={fromDate}
-            onChange={(e) => setFromDate(e.target.value)}
-            className="w-full bg-[#0d0d0d] border border-[#2a2a2a] rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-[#ff7900] transition-colors [color-scheme:dark]"
-          />
+          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--text)" }}>From date</label>
+            <input type="date" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setPage(1); }}
+              style={{ ...inputSt, colorScheme: "light" }}
+              onFocus={(e) => { e.target.style.borderColor="var(--orange)"; e.target.style.boxShadow="0 0 0 3px rgba(255,121,0,0.1)"; }}
+              onBlur={(e)  => { e.target.style.borderColor="var(--line)"; e.target.style.boxShadow="none"; }} />
+          </div>
 
           {/* To date */}
-          <input
-            type="date"
-            value={toDate}
-            onChange={(e) => setToDate(e.target.value)}
-            className="w-full bg-[#0d0d0d] border border-[#2a2a2a] rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-[#ff7900] transition-colors [color-scheme:dark]"
-          />
-        </div>
-
-        {/* Apply + Clear */}
-        <div className="flex items-center gap-3 flex-wrap">
-          <button
-            onClick={handleApplyFilters}
-            className="text-xs font-mono font-bold text-black bg-[#ff7900] hover:bg-[#e86e00] px-4 py-1.5 rounded-lg transition-all"
-          >
-            APPLY FILTERS
-          </button>
-
-          {hasActiveFilters && (
-            <button
-              onClick={handleClearFilters}
-              className="text-xs font-mono text-zinc-500 hover:text-white border border-[#2a2a2a] hover:border-zinc-500 px-4 py-1.5 rounded-lg transition-all"
-            >
-              CLEAR ALL
-            </button>
-          )}
-
-          {/* Active filter chips */}
-          <div className="flex gap-1.5 flex-wrap">
-            {entityType !== "All" && (
-              <span className="text-[10px] font-mono text-[#ff7900] bg-[#ff7900]/10 border border-[#ff7900]/20 px-2 py-0.5 rounded-full">
-                {entityType}
-              </span>
-            )}
-            {fromDate && (
-              <span className="text-[10px] font-mono text-[#ff7900] bg-[#ff7900]/10 border border-[#ff7900]/20 px-2 py-0.5 rounded-full">
-                from {fromDate}
-              </span>
-            )}
-            {toDate && (
-              <span className="text-[10px] font-mono text-[#ff7900] bg-[#ff7900]/10 border border-[#ff7900]/20 px-2 py-0.5 rounded-full">
-                to {toDate}
-              </span>
-            )}
+          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--text)" }}>To date</label>
+            <input type="date" value={toDate} onChange={(e) => { setToDate(e.target.value); setPage(1); }}
+              style={{ ...inputSt, colorScheme: "light" }}
+              onFocus={(e) => { e.target.style.borderColor="var(--orange)"; e.target.style.boxShadow="0 0 0 3px rgba(255,121,0,0.1)"; }}
+              onBlur={(e)  => { e.target.style.borderColor="var(--line)"; e.target.style.boxShadow="none"; }} />
           </div>
         </div>
-      </div>
 
-      {/* Table */}
-      <div className="bg-[#111] border border-[#1e1e1e] rounded-xl overflow-hidden">
-        {/* Header */}
-        <div className="hidden lg:grid grid-cols-12 gap-3 px-4 py-2.5 bg-[#0a0a0a] border-b border-[#1e1e1e]">
-          {[
-            { label: "#",           span: "col-span-1" },
-            { label: "ENTITY",      span: "col-span-2" },
-            { label: "ACTION",      span: "col-span-1" },
-            { label: "PERFORMED BY", span: "col-span-2" },
-            { label: "TIMESTAMP",   span: "col-span-2" },
-            { label: "COMMENTS",    span: "col-span-4" },
-          ].map((col) => (
-            <div key={col.label} className={`${col.span} text-[10px] font-mono text-zinc-600 tracking-widest`}>
-              {col.label}
-            </div>
-          ))}
-        </div>
-
-        {loading ? (
-          <div className="space-y-px">
-            {[1,2,3,4,5,6,7,8].map((i) => (
-              <div key={i} className="h-12 bg-[#0d0d0d] animate-pulse border-b border-[#1a1a1a]" />
-            ))}
-          </div>
-        ) : error ? (
-          <div className="text-center py-12">
-            <p className="text-red-400 font-mono text-sm">{error}</p>
-            <button
-              onClick={() => fetchLogs(1)}
-              className="text-[#ff7900] font-mono text-xs mt-2 hover:underline"
-            >
-              Try again
+        {/* Active filters + clear */}
+        {hasFilters && (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+            {entityFilter !== "All" && (
+              <span style={{ fontSize: 11, fontWeight: 500, padding: "2px 8px", borderRadius: 20, background: "var(--orange-light)", color: "var(--orange-dark)", border: "1px solid var(--orange-mid)" }}>{entityFilter}</span>
+            )}
+            {fromDate && <span style={{ fontSize: 11, fontWeight: 500, padding: "2px 8px", borderRadius: 20, background: "var(--orange-light)", color: "var(--orange-dark)", border: "1px solid var(--orange-mid)" }}>From {fromDate}</span>}
+            {toDate   && <span style={{ fontSize: 11, fontWeight: 500, padding: "2px 8px", borderRadius: 20, background: "var(--orange-light)", color: "var(--orange-dark)", border: "1px solid var(--orange-mid)" }}>To {toDate}</span>}
+            <button onClick={clearFilters}
+              style={{ fontSize: 11, fontWeight: 500, padding: "3px 10px", borderRadius: "var(--r)", border: "1px solid var(--line)", background: "transparent", color: "var(--muted)", cursor: "pointer", fontFamily: "var(--sans)" }}>
+              Clear all
             </button>
           </div>
-        ) : filtered.length === 0 ? (
-          <div className="text-center py-16">
-            <p className="text-zinc-500 font-mono text-sm">No audit logs found</p>
-          </div>
-        ) : (
-          filtered.map((log, i) => (
-            <div
-              key={log.logId ?? i}
-              className="border-b border-[#1a1a1a] last:border-0 hover:bg-[#0d0d0d] transition-colors"
-            >
-              {/* Desktop */}
-              <div className="hidden lg:grid grid-cols-12 gap-3 px-4 py-3 items-start">
-                <div className="col-span-1 text-zinc-600 font-mono text-xs pt-0.5">
-                  #{log.logId}
-                </div>
-                <div className="col-span-2 pt-0.5">
-                  <EntityTag type={log.entityType} id={log.entityId} />
-                </div>
-                <div className="col-span-1">
-                  <ActionBadge action={log.action} />
-                </div>
-                <div className="col-span-2 font-mono text-xs text-zinc-400 pt-0.5 truncate">
-                  {log.performedBy ?? "System"}
-                </div>
-                <div className="col-span-2 font-mono text-xs text-zinc-500 pt-0.5">
-                  {formatDate(log.timestamp)}
-                </div>
-                <div className="col-span-4 font-mono text-xs text-zinc-600 leading-relaxed">
-                  {log.comments || "—"}
-                </div>
-              </div>
-
-              {/* Mobile */}
-              <div className="lg:hidden px-4 py-3 space-y-2">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <EntityTag type={log.entityType} id={log.entityId} />
-                  <ActionBadge action={log.action} />
-                </div>
-                <div className="flex items-center gap-3 flex-wrap">
-                  <span className="text-zinc-500 font-mono text-xs">
-                    {log.performedBy ?? "System"}
-                  </span>
-                  <span className="text-zinc-600 font-mono text-xs">
-                    {formatDate(log.timestamp)}
-                  </span>
-                </div>
-                {log.comments && (
-                  <p className="text-zinc-600 font-mono text-xs leading-relaxed">
-                    {log.comments}
-                  </p>
-                )}
-              </div>
-            </div>
-          ))
         )}
       </div>
 
-      {/* Pagination */}
-      {totalPages > 1 && (
-        <div className="flex items-center justify-between">
-          <span className="text-zinc-600 font-mono text-xs">
-            {total} total · page {currentPage} of {totalPages}
-            {search && ` · ${filtered.length} matching search`}
-          </span>
-          <div className="flex gap-2">
-            <button
-              onClick={() => fetchLogs(currentPage - 1)}
-              disabled={currentPage === 1 || loading}
-              className="text-xs font-mono text-zinc-400 hover:text-white border border-[#2a2a2a] hover:border-zinc-500 px-3 py-1.5 rounded-lg disabled:opacity-30 disabled:cursor-not-allowed transition-all"
-            >
-              ← PREV
-            </button>
+      {/* Table */}
+      <div style={{ background: "var(--white)", border: "1px solid var(--line)", borderRadius: "var(--r3)", boxShadow: "var(--shadow)", overflow: "hidden" }}>
 
-            {/* Page numbers */}
-            <div className="flex gap-1">
+        {/* Head */}
+        <div style={{ display: "grid", gridTemplateColumns: "52px 140px 110px 160px 170px 1fr", padding: "9px 16px", background: "var(--bg)", borderBottom: "1px solid var(--line2)" }}>
+          {["#","Entity","Action","Performed by","Timestamp","Comment"].map((h) => (
+            <span key={h} style={{ fontSize: 10, fontWeight: 500, color: "var(--hint)", textTransform: "uppercase", letterSpacing: ".05em" }}>{h}</span>
+          ))}
+        </div>
+
+        {paginated.length === 0 ? (
+          <div style={{ textAlign: "center", padding: "48px 16px" }}>
+            <div style={{ fontSize: 28, opacity: .3, marginBottom: 10 }}>≡</div>
+            <p style={{ fontSize: 13, color: "var(--muted)" }}>No audit logs found</p>
+            {hasFilters && (
+              <button onClick={clearFilters} style={{ fontSize: 12, color: "var(--orange)", background: "none", border: "none", cursor: "pointer", fontFamily: "var(--sans)", fontWeight: 500, marginTop: 6 }}>
+                Clear filters
+              </button>
+            )}
+          </div>
+        ) : paginated.map((log) => {
+          const aStyle = ACTION_STYLES[log.action] ?? { bg: "#f0ede8", color: "var(--hint)" };
+          return (
+            <div key={log.id}
+              style={{ display: "grid", gridTemplateColumns: "52px 140px 110px 160px 170px 1fr", padding: "11px 16px", borderBottom: "1px solid var(--line2)", alignItems: "start", transition: "background .1s" }}
+              onMouseEnter={(e) => (e.currentTarget.style.background = "var(--bg)")}
+              onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}>
+
+              <span style={{ fontSize: 11, color: "var(--hint)", fontFamily: "var(--mono)", paddingTop: 1 }}>#{log.id}</span>
+
+              <div style={{ paddingTop: 1 }}>
+                <span style={{ fontSize: 12, fontWeight: 500, color: ENTITY_COLORS[log.entityType] ?? "var(--text)" }}>
+                  {log.entityType}
+                </span>
+                <span style={{ fontSize: 11, color: "var(--hint)", fontFamily: "var(--mono)", marginLeft: 4 }}>
+                  #{log.entityId}
+                </span>
+              </div>
+
+              <div>
+                <span style={{ fontSize: 11, fontWeight: 500, padding: "3px 8px", borderRadius: 12, background: aStyle.bg, color: aStyle.color, display: "inline-block" }}>
+                  {log.action}
+                </span>
+              </div>
+
+              <span style={{ fontSize: 12, color: "var(--muted)", paddingTop: 1 }}>{log.performedBy}</span>
+
+              <span style={{ fontSize: 11, color: "var(--hint)", paddingTop: 1 }}>
+                {formatDate(log.timestamp)}
+              </span>
+
+              <span style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.5 }}>
+                {log.comment || "—"}
+              </span>
+            </div>
+          );
+        })}
+
+        {/* Pagination */}
+        {totalPages > 1 && (
+          <div style={{ padding: "12px 16px", borderTop: "1px solid var(--line2)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <span style={{ fontSize: 12, color: "var(--muted)" }}>
+              {filtered.length} entries · page {page} of {totalPages}
+            </span>
+            <div style={{ display: "flex", gap: 6 }}>
+              <button disabled={page === 1} onClick={() => setPage((p) => p - 1)}
+                style={{ fontSize: 12, padding: "6px 12px", borderRadius: "var(--r)", border: "1px solid var(--line)", background: "var(--white)", color: "var(--muted)", cursor: page === 1 ? "not-allowed" : "pointer", opacity: page === 1 ? .4 : 1, fontFamily: "var(--sans)" }}>← Prev</button>
+
               {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
-                let p: number;
-                if (totalPages <= 5) {
-                  p = i + 1;
-                } else if (currentPage <= 3) {
-                  p = i + 1;
-                } else if (currentPage >= totalPages - 2) {
-                  p = totalPages - 4 + i;
-                } else {
-                  p = currentPage - 2 + i;
-                }
+                const p = totalPages <= 5 ? i + 1 : page <= 3 ? i + 1 : page >= totalPages - 2 ? totalPages - 4 + i : page - 2 + i;
                 return (
-                  <button
-                    key={p}
-                    onClick={() => fetchLogs(p)}
-                    disabled={loading}
-                    className={`text-xs font-mono px-3 py-1.5 rounded-lg border transition-all disabled:opacity-30 ${
-                      p === currentPage
-                        ? "bg-[#ff7900] border-[#ff7900] text-black font-bold"
-                        : "border-[#2a2a2a] text-zinc-400 hover:text-white hover:border-zinc-500"
-                    }`}
-                  >
+                  <button key={p} onClick={() => setPage(p)}
+                    style={{ width: 32, height: 32, borderRadius: "var(--r)", border: `1px solid ${p === page ? "var(--orange)" : "var(--line)"}`, background: p === page ? "var(--orange)" : "var(--white)", color: p === page ? "#fff" : "var(--muted)", fontSize: 12, fontWeight: 500, cursor: "pointer", fontFamily: "var(--sans)" }}>
                     {p}
                   </button>
                 );
               })}
-            </div>
 
-            <button
-              onClick={() => fetchLogs(currentPage + 1)}
-              disabled={currentPage === totalPages || loading}
-              className="text-xs font-mono text-zinc-400 hover:text-white border border-[#2a2a2a] hover:border-zinc-500 px-3 py-1.5 rounded-lg disabled:opacity-30 disabled:cursor-not-allowed transition-all"
-            >
-              NEXT →
-            </button>
+              <button disabled={page === totalPages} onClick={() => setPage((p) => p + 1)}
+                style={{ fontSize: 12, padding: "6px 12px", borderRadius: "var(--r)", border: "1px solid var(--line)", background: "var(--white)", color: "var(--muted)", cursor: page === totalPages ? "not-allowed" : "pointer", opacity: page === totalPages ? .4 : 1, fontFamily: "var(--sans)" }}>Next →</button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

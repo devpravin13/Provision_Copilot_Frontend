@@ -2,65 +2,152 @@ import { NavLink, useLocation } from "react-router-dom";
 import { useAuth } from "../../hooks/useAuth";
 
 interface Props {
-  open: boolean;
-  onClose: () => void;
+  open:        boolean;
+  onClose:     () => void;
+  width:       number;
+  navbarHeight: number;
+}
+
+/* ─── Brand icon helper ─────────────────────────────────────────────
+   Icons live in /public/icons/
+   Names provided by the client:
+     Dashboard (user)  → apps-ui-round.png
+     New Request       → clipboard-reminders.png
+     Dashboard (admin) → apps-ui-round.png
+     Requests          → clipboard-reminders.png
+     Resources         → database.png
+     Audit logs        → layers.png
+     (Admin new req)   → form-plus-small.png   [used on admin nav if added]
+─────────────────────────────────────────────────────────────────── */
+function NavIcon({ src, active }: { src: string; active: boolean }) {
+  return (
+    <img
+      src={`/icons/${src}`}
+      alt=""
+      width={18}
+      height={18}
+      style={{
+        objectFit:  "contain",
+        flexShrink: 0,
+        opacity:    active ? 1 : 0.45,
+        filter:     active
+          ? "invert(50%) sepia(100%) saturate(500%) hue-rotate(0deg) brightness(110%)"   /* orange tint */
+          : "none",
+        transition: "all 0.15s",
+      }}
+    />
+  );
 }
 
 const userLinks = [
-  { to: "/dashboard",             label: "MY RESOURCES", icon: "▣" },
-  { to: "/dashboard/new-request", label: "NEW REQUEST",  icon: "＋" },
+  { to: "/dashboard",             label: "My resources", icon: "apps-ui-round.png"       },
+  { to: "/dashboard/new-request", label: "New request",  icon: "clipboard-reminders.png" },
 ];
 
 const adminLinks = [
-  { to: "/admin/dashboard",  label: "DASHBOARD",  icon: "▣" },
-  { to: "/admin/requests",   label: "REQUESTS",   icon: "◈" },
-  { to: "/admin/resources",  label: "RESOURCES",  icon: "◉" },
-  { to: "/admin/audit",      label: "AUDIT LOGS", icon: "≡" },
+  { to: "/admin/dashboard",  label: "Dashboard",  icon: "apps-ui-round.png"       },
+  { to: "/admin/requests",   label: "Requests",   icon: "clipboard-reminders.png" },
+  { to: "/admin/resources",  label: "Resources",  icon: "database.png"            },
+  { to: "/admin/audit",      label: "Audit logs", icon: "layers.png"              },
 ];
 
-export default function Sidebar({ open, onClose }: Props) {
+export default function Sidebar({ open, onClose, width, navbarHeight }: Props) {
   const { role } = useAuth();
   const location = useLocation();
   const links = role === "Admin" ? adminLinks : userLinks;
 
   return (
     <aside
-      className={`
-        fixed top-14 left-0 bottom-0 w-56 bg-[#0f0f0f] border-r border-[#1e1e1e] z-30
-        transform transition-transform duration-200 ease-in-out
-        lg:static lg:translate-x-0 lg:z-auto
-        ${open ? "translate-x-0" : "-translate-x-full"}
-      `}
+      style={{
+        width,
+        background: "var(--white)",
+        borderRight: "1px solid var(--line)",
+        display:       "flex",
+        flexDirection: "column",
+        flexShrink:    0,
+        padding:       "18px 10px 16px",
+        position:      "fixed",
+        top:           navbarHeight,
+        left:          0,
+        bottom:        0,
+        zIndex:        100,
+        transform:     open ? "translateX(0)" : "translateX(-100%)",
+        transition:    "transform 0.22s ease",
+        overflowY:     "auto",
+      }}
     >
-      <nav className="p-3 space-y-1">
+      {/* Section label */}
+      <div
+        style={{
+          fontSize:      11,
+          fontWeight:    600,
+          color:         "var(--hint)",
+          padding:       "0 12px",
+          marginBottom:  8,
+          letterSpacing: "0.08em",
+          textTransform: "uppercase",
+        }}
+      >
+        {role === "Admin" ? "Administration" : "Navigation"}
+      </div>
+
+      {/* Links */}
+      <nav style={{ display: "flex", flexDirection: "column", gap: 2 }}>
         {links.map((link) => {
           const isActive =
-            link.to === "/dashboard"
-              ? location.pathname === "/dashboard"
+            link.to === "/dashboard" || link.to === "/admin/dashboard"
+              ? location.pathname === link.to
               : location.pathname.startsWith(link.to);
 
           return (
             <NavLink
               key={link.to}
               to={link.to}
-              onClick={onClose}
-              className={`flex items-center gap-3 px-3 py-2.5 rounded text-xs font-mono tracking-widest transition-all ${
-                isActive
-                  ? "bg-[#ff7900]/10 text-[#ff7900] border-l-2 border-[#ff7900]"
-                  : "text-zinc-500 hover:text-zinc-200 hover:bg-white/5 border-l-2 border-transparent"
-              }`}
+              style={{
+                display:        "flex",
+                alignItems:     "center",
+                gap:            10,
+                padding:        "10px 12px",
+                borderRadius:   "var(--r)",
+                fontSize:       14,
+                fontWeight:     isActive ? 600 : 400,
+                color:          isActive ? "#cc6100" : "var(--muted)",
+                background:     isActive ? "var(--orange-light)" : "transparent",
+                textDecoration: "none",
+                transition:     "all 0.12s",
+              }}
+              onMouseEnter={(e) => {
+                if (!isActive) {
+                  (e.currentTarget as HTMLAnchorElement).style.background = "var(--bg)";
+                  (e.currentTarget as HTMLAnchorElement).style.color = "var(--text)";
+                }
+              }}
+              onMouseLeave={(e) => {
+                if (!isActive) {
+                  (e.currentTarget as HTMLAnchorElement).style.background = "transparent";
+                  (e.currentTarget as HTMLAnchorElement).style.color = "var(--muted)";
+                }
+              }}
             >
-              <span className="text-sm">{link.icon}</span>
+              <NavIcon src={link.icon} active={isActive} />
               {link.label}
             </NavLink>
           );
         })}
       </nav>
 
-      <div className="absolute bottom-4 left-3 right-3">
-        <div className="text-[10px] font-mono text-zinc-700 px-3 space-y-0.5">
-          <div>PROVISION COPILOT</div>
-          <div>v1.0.0 · OBI Internal</div>
+      {/* Footer */}
+      <div
+        style={{
+          marginTop:   "auto",
+          padding:     "14px 12px 0",
+          borderTop:   "1px solid var(--line2)",
+        }}
+      >
+        <div style={{ fontSize: 11, color: "var(--hint)", lineHeight: 1.7 }}>
+          ProvisionCopilot · v1.0.0
+          <br />
+          OBI International
         </div>
       </div>
     </aside>

@@ -13,13 +13,13 @@ const STATUS_FILTERS = [
 export default function AdminRequestsPage() {
   const { requests, loading, error, refetch } = useRequests();
 
-  const [statusFilter, setStatusFilter]   = useState("All");
-  const [search, setSearch]               = useState("");
-  const [page, setPage]                   = useState(1);
-  const [selectedId, setSelectedId]       = useState<number | null>(null);
+  const [statusFilter, setStatusFilter] = useState("All");
+  const [search, setSearch]             = useState("");
+  const [page, setPage]                 = useState(1);
+  const [selectedId, setSelectedId]     = useState<number | null>(null);
   const PAGE_SIZE = 10;
 
-  // ── Filter + search ───────────────────────────────────────────────────────
+  /* Filter + search */
   const filtered = requests.filter((r) => {
     const matchStatus = statusFilter === "All" || r.status === statusFilter;
     const q = search.toLowerCase();
@@ -35,14 +35,14 @@ export default function AdminRequestsPage() {
   const paginated  = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   const handleFilterChange = (f: string) => { setStatusFilter(f); setPage(1); };
-  const handleSearch = (v: string)       => { setSearch(v); setPage(1); };
+  const handleSearch       = (v: string) => { setSearch(v); setPage(1); };
 
   const handleRefresh = async () => {
     await refetch();
     toast.success("Requests refreshed.");
   };
 
-  // ── Stats ─────────────────────────────────────────────────────────────────
+  /* Summary counts */
   const counts = {
     pending:      requests.filter((r) => r.status === "Pending").length,
     provisioning: requests.filter((r) => r.status === "Provisioning").length,
@@ -51,105 +51,187 @@ export default function AdminRequestsPage() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto space-y-5">
-      {/* Header */}
-      <div className="flex items-center justify-between flex-wrap gap-3">
+    <div className="page-enter" style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+
+      {/* Page header */}
+      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
         <div>
-          <h1 className="text-white font-mono font-bold text-xl tracking-tight">REQUESTS</h1>
-          <p className="text-zinc-500 text-xs font-mono mt-0.5">
-            All provisioning requests · auto-refreshes every 15s · click a row for details
+          <h1 style={{ fontSize: 22, fontWeight: 600, color: "var(--black)", letterSpacing: "-0.02em", marginBottom: 3 }}>Requests</h1>
+          <p style={{ fontSize: 13, color: "var(--muted)" }}>
+            All provisioning requests · auto-refreshes every 15 s · click a row for details
           </p>
         </div>
         <button
           onClick={handleRefresh}
-          className="text-zinc-500 hover:text-white font-mono text-xs border border-[#2a2a2a] hover:border-zinc-500 px-3 py-1.5 rounded-lg transition-all"
+          style={{
+            fontSize: 12,
+            fontWeight: 500,
+            padding: "7px 14px",
+            borderRadius: "var(--r)",
+            border: "1px solid var(--line)",
+            background: "var(--white)",
+            color: "var(--muted)",
+            cursor: "pointer",
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            transition: "all 0.15s",
+            fontFamily: "var(--sans)",
+          }}
+          onMouseEnter={(e) => { (e.currentTarget.style.borderColor = "var(--hint)"); (e.currentTarget.style.color = "var(--text)"); }}
+          onMouseLeave={(e) => { (e.currentTarget.style.borderColor = "var(--line)"); (e.currentTarget.style.color = "var(--muted)"); }}
         >
-          ↺ REFRESH
+          <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
+              d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+          </svg>
+          Refresh
         </button>
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0,1fr))", gap: 10 }}>
         {[
-          { label: "PENDING",      value: counts.pending,      accent: counts.pending > 0      },
-          { label: "PROVISIONING", value: counts.provisioning,  accent: counts.provisioning > 0 },
-          { label: "COMPLETED",    value: counts.completed,     accent: false                   },
-          { label: "FAILED",       value: counts.failed,        accent: counts.failed > 0       },
+          { label: "Pending",      value: counts.pending,      accent: counts.pending > 0      },
+          { label: "Provisioning", value: counts.provisioning,  accent: counts.provisioning > 0 },
+          { label: "Completed",    value: counts.completed,     accent: false                   },
+          { label: "Failed",       value: counts.failed,        accent: counts.failed > 0       },
         ].map((s) => (
-          <div key={s.label} className="bg-[#111] border border-[#1e1e1e] rounded-lg px-4 py-3 text-center">
-            <div className={`text-2xl font-bold font-mono ${s.accent ? "text-[#ff7900]" : "text-white"}`}>
+          <div
+            key={s.label}
+            style={{
+              background: s.accent ? "var(--orange-light)" : "var(--white)",
+              border: `1px solid ${s.accent ? "var(--orange-mid)" : "var(--line)"}`,
+              borderRadius: "var(--r2)",
+              padding: "14px 18px",
+              textAlign: "center",
+              boxShadow: "var(--shadow)",
+            }}
+          >
+            <div style={{ fontSize: 26, fontWeight: 600, fontFamily: "var(--mono)", color: s.accent ? "var(--orange-dark)" : "var(--black)", lineHeight: 1, marginBottom: 4 }}>
               {s.value}
             </div>
-            <div className="text-[10px] font-mono text-zinc-600 mt-0.5 tracking-widest">{s.label}</div>
+            <div style={{ fontSize: 11, color: s.accent ? "var(--orange-dark)" : "var(--muted)", opacity: s.accent ? 0.75 : 1 }}>
+              {s.label}
+            </div>
           </div>
         ))}
       </div>
 
-      {/* Filter + search */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        <div className="flex gap-1.5 flex-wrap">
-          {STATUS_FILTERS.map((f) => (
-            <button
-              key={f}
-              onClick={() => handleFilterChange(f)}
-              className={`text-[10px] font-mono px-3 py-1.5 rounded-lg border transition-all ${
-                statusFilter === f
-                  ? "bg-[#ff7900] border-[#ff7900] text-black font-bold"
-                  : "border-[#2a2a2a] text-zinc-500 hover:text-white hover:border-zinc-500"
-              }`}
-            >
-              {f.toUpperCase()}
-            </button>
-          ))}
-        </div>
-        <input
-          value={search}
-          onChange={(e) => handleSearch(e.target.value)}
-          placeholder="Search VNet, user, project..."
-          className="sm:ml-auto w-full sm:w-64 bg-[#0d0d0d] border border-[#2a2a2a] rounded-lg px-3 py-1.5 text-sm text-white font-mono placeholder:text-zinc-700 focus:outline-none focus:border-[#ff7900] transition-colors"
-        />
-      </div>
+      {/* Table card */}
+      <div
+        style={{
+          background: "var(--white)",
+          border: "1px solid var(--line)",
+          borderRadius: "var(--r3)",
+          boxShadow: "var(--shadow)",
+          overflow: "hidden",
+        }}
+      >
+        {/* Toolbar */}
+        <div
+          style={{
+            padding: "14px 16px",
+            borderBottom: "1px solid var(--line2)",
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            flexWrap: "wrap",
+          }}
+        >
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {STATUS_FILTERS.map((f) => (
+              <button
+                key={f}
+                onClick={() => handleFilterChange(f)}
+                style={{
+                  fontSize: 11,
+                  fontWeight: 500,
+                  padding: "5px 12px",
+                  borderRadius: 20,
+                  border: `1px solid ${statusFilter === f ? "var(--orange)" : "var(--line)"}`,
+                  background: statusFilter === f ? "var(--orange)" : "transparent",
+                  color: statusFilter === f ? "#fff" : "var(--muted)",
+                  cursor: "pointer",
+                  transition: "all 0.12s",
+                  fontFamily: "var(--sans)",
+                }}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
 
-      {/* Table */}
-      <div className="bg-[#111] border border-[#1e1e1e] rounded-xl overflow-hidden">
-        {/* Header */}
-        <div className="hidden lg:grid grid-cols-12 gap-3 px-4 py-2.5 bg-[#0a0a0a] border-b border-[#1e1e1e]">
-          {[
-            { label: "#",         span: "col-span-1" },
-            { label: "VNET NAME", span: "col-span-3" },
-            { label: "USER",      span: "col-span-2" },
-            { label: "PROJECT",   span: "col-span-2" },
-            { label: "ENV",       span: "col-span-1" },
-            { label: "STATUS",    span: "col-span-2" },
-            { label: "SUBMITTED", span: "col-span-1" },
-          ].map((col) => (
-            <div key={col.label} className={`${col.span} text-[10px] font-mono text-zinc-600 tracking-widest`}>
-              {col.label}
-            </div>
+          {/* Search */}
+          <div
+            style={{
+              marginLeft: "auto",
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              background: "var(--bg)",
+              border: "1px solid var(--line)",
+              borderRadius: "var(--r)",
+              padding: "7px 12px",
+            }}
+          >
+            <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24" style={{ color: "var(--hint)", flexShrink: 0 }}>
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+            </svg>
+            <input
+              value={search}
+              onChange={(e) => handleSearch(e.target.value)}
+              placeholder="Search VNet, user, project…"
+              style={{ border: "none", background: "transparent", outline: "none", fontSize: 12, color: "var(--text)", fontFamily: "var(--sans)", width: 210 }}
+            />
+          </div>
+        </div>
+
+        {/* Table head */}
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "52px 1fr 130px 130px 72px 150px 100px",
+            padding: "10px 16px",
+            background: "var(--bg)",
+            borderBottom: "1px solid var(--line2)",
+          }}
+        >
+          {["#", "VNet name", "User", "Project", "Env", "Status", "Submitted"].map((h) => (
+            <span
+              key={h}
+              style={{ fontSize: 10, fontWeight: 500, color: "var(--hint)", textTransform: "uppercase", letterSpacing: "0.05em" }}
+            >
+              {h}
+            </span>
           ))}
         </div>
 
         {/* Rows */}
         {loading ? (
-          <div className="space-y-px">
-            {[1, 2, 3, 4, 5].map((i) => (
-              <div key={i} className="h-14 bg-[#0d0d0d] animate-pulse border-b border-[#1a1a1a]" />
+          <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
+            {[1,2,3,4,5].map((i) => (
+              <div
+                key={i}
+                style={{ height: 52, background: i % 2 === 0 ? "var(--bg)" : "var(--white)", borderBottom: "1px solid var(--line2)", animation: "pulse 1.5s ease-in-out infinite" }}
+              />
             ))}
           </div>
         ) : error ? (
-          <div className="text-center py-12">
-            <p className="text-red-400 font-mono text-sm">{error}</p>
-            <button onClick={refetch} className="text-[#ff7900] font-mono text-xs mt-2 hover:underline">
+          <div style={{ textAlign: "center", padding: "32px 16px" }}>
+            <p style={{ fontSize: 13, color: "var(--red)", marginBottom: 8 }}>{error}</p>
+            <button onClick={refetch} style={{ fontSize: 12, color: "var(--orange)", background: "none", border: "none", cursor: "pointer", fontFamily: "var(--sans)" }}>
               Try again
             </button>
           </div>
         ) : paginated.length === 0 ? (
-          <div className="text-center py-16">
-            <p className="text-zinc-500 font-mono text-sm">No requests found</p>
+          <div style={{ textAlign: "center", padding: "48px 16px" }}>
+            <div style={{ fontSize: 28, marginBottom: 10, opacity: 0.3 }}>⊟</div>
+            <p style={{ fontSize: 13, color: "var(--muted)", marginBottom: 8 }}>No requests found</p>
             {(search || statusFilter !== "All") && (
               <button
                 onClick={() => { setSearch(""); setStatusFilter("All"); }}
-                className="text-[#ff7900] font-mono text-xs mt-2 hover:underline"
+                style={{ fontSize: 12, color: "var(--orange)", background: "none", border: "none", cursor: "pointer", fontFamily: "var(--sans)", fontWeight: 500 }}
               >
                 Clear filters
               </button>
@@ -160,67 +242,98 @@ export default function AdminRequestsPage() {
             <div
               key={req.requestId}
               onClick={() => setSelectedId(req.requestId)}
-              className="border-b border-[#1a1a1a] last:border-0 hover:bg-[#141414] cursor-pointer transition-colors"
+              style={{
+                display: "grid",
+                gridTemplateColumns: "52px 1fr 130px 130px 72px 150px 100px",
+                padding: "12px 16px",
+                borderBottom: "1px solid var(--line2)",
+                cursor: "pointer",
+                transition: "background 0.1s",
+                alignItems: "center",
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.background = "var(--bg)")}
+              onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
             >
-              {/* Desktop row */}
-              <div className="hidden lg:grid grid-cols-12 gap-3 px-4 py-3 items-center">
-                <div className="col-span-1 text-zinc-600 font-mono text-xs">#{req.requestId}</div>
-                <div className="col-span-3 font-mono text-xs text-white truncate" title={req.vnetName}>
-                  {req.vnetName}
-                </div>
-                <div className="col-span-2 font-mono text-xs text-zinc-400 truncate">{req.userName}</div>
-                <div className="col-span-2 font-mono text-xs text-zinc-400 truncate">{req.projectName}</div>
-                <div className="col-span-1 font-mono text-xs text-zinc-400">{req.environment}</div>
-                <div className="col-span-2">
-                  <StatusBadge status={req.status} size="sm" />
-                </div>
-                <div className="col-span-1 font-mono text-xs text-zinc-600">
-                  {formatDateShort(req.createdAt)}
-                </div>
-              </div>
-
-              {/* Mobile row */}
-              <div className="lg:hidden px-4 py-3 space-y-1.5">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-white font-mono text-xs font-semibold truncate">{req.vnetName}</span>
-                  <StatusBadge status={req.status} size="sm" />
-                </div>
-                <div className="flex items-center gap-3 flex-wrap">
-                  <span className="text-zinc-500 font-mono text-xs">#{req.requestId}</span>
-                  <span className="text-zinc-500 font-mono text-xs">{req.userName}</span>
-                  <span className="text-zinc-500 font-mono text-xs">{req.projectName}</span>
-                  <span className="text-zinc-600 font-mono text-xs">{formatDateShort(req.createdAt)}</span>
-                </div>
-              </div>
+              <span style={{ fontSize: 11, color: "var(--hint)", fontFamily: "var(--mono)" }}>#{req.requestId}</span>
+              <span style={{ fontSize: 13, fontWeight: 500, color: "var(--black)" }}>{req.vnetName}</span>
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>{req.userName}</span>
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>{req.projectName}</span>
+              <span
+                style={{
+                  fontSize: 11,
+                  padding: "2px 8px",
+                  borderRadius: 4,
+                  background: "var(--bg)",
+                  border: "1px solid var(--line)",
+                  color: "var(--muted)",
+                  fontFamily: "var(--mono)",
+                  display: "inline-block",
+                  width: "fit-content",
+                }}
+              >
+                {req.environment?.slice(0,4).toUpperCase()}
+              </span>
+              <StatusBadge status={req.status} size="sm" />
+              <span style={{ fontSize: 11, color: "var(--hint)" }}>{formatDateShort(req.createdAt)}</span>
             </div>
           ))
         )}
-      </div>
 
-      {/* Pagination */}
-      {totalPages > 1 && (
-        <div className="flex items-center justify-between">
-          <span className="text-zinc-600 font-mono text-xs">
-            {filtered.length} results · page {page} of {totalPages}
-          </span>
-          <div className="flex gap-2">
-            <button
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={page === 1}
-              className="text-xs font-mono text-zinc-400 hover:text-white border border-[#2a2a2a] hover:border-zinc-500 px-3 py-1.5 rounded-lg disabled:opacity-30 disabled:cursor-not-allowed transition-all"
-            >
-              ← PREV
-            </button>
-            <button
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              disabled={page === totalPages}
-              className="text-xs font-mono text-zinc-400 hover:text-white border border-[#2a2a2a] hover:border-zinc-500 px-3 py-1.5 rounded-lg disabled:opacity-30 disabled:cursor-not-allowed transition-all"
-            >
-              NEXT →
-            </button>
+        {/* Pagination */}
+        {totalPages > 1 && (
+          <div
+            style={{
+              padding: "12px 16px",
+              borderTop: "1px solid var(--line2)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+            }}
+          >
+            <span style={{ fontSize: 12, color: "var(--muted)" }}>
+              {filtered.length} results · page {page} of {totalPages}
+            </span>
+            <div style={{ display: "flex", gap: 6 }}>
+              <button
+                disabled={page === 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                style={{
+                  fontSize: 12,
+                  fontWeight: 500,
+                  padding: "6px 12px",
+                  borderRadius: "var(--r)",
+                  border: "1px solid var(--line)",
+                  background: "var(--white)",
+                  color: "var(--muted)",
+                  cursor: page === 1 ? "not-allowed" : "pointer",
+                  opacity: page === 1 ? 0.4 : 1,
+                  fontFamily: "var(--sans)",
+                }}
+              >
+                ← Prev
+              </button>
+              <button
+                disabled={page === totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                style={{
+                  fontSize: 12,
+                  fontWeight: 500,
+                  padding: "6px 12px",
+                  borderRadius: "var(--r)",
+                  border: "1px solid var(--line)",
+                  background: "var(--white)",
+                  color: "var(--muted)",
+                  cursor: page === totalPages ? "not-allowed" : "pointer",
+                  opacity: page === totalPages ? 0.4 : 1,
+                  fontFamily: "var(--sans)",
+                }}
+              >
+                Next →
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Detail modal */}
       <RequestDetailModal

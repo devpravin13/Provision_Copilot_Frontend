@@ -1,28 +1,28 @@
 import { useState, useEffect } from "react";
 
 interface Props {
-  isOpen: boolean;
-  title: string;
-  message: string;
-  confirmLabel?: string;
-  cancelLabel?: string;
-  danger?: boolean;
-  withInput?: boolean;
-  inputLabel?: string;
+  isOpen:           boolean;
+  title:            string;
+  message:          string;
+  confirmLabel?:    string;
+  cancelLabel?:     string;
+  danger?:          boolean;
+  withInput?:       boolean;
+  inputLabel?:      string;
   inputPlaceholder?: string;
-  onConfirm: (value?: string) => void;
-  onCancel: () => void;
+  onConfirm:        (value?: string) => void;
+  onCancel:         () => void;
 }
 
 export default function ConfirmModal({
   isOpen,
   title,
   message,
-  confirmLabel = "Confirm",
-  cancelLabel = "Cancel",
-  danger = false,
-  withInput = false,
-  inputLabel = "Comment (optional)",
+  confirmLabel  = "Confirm",
+  cancelLabel   = "Cancel",
+  danger        = false,
+  withInput     = false,
+  inputLabel    = "Comment (optional)",
   inputPlaceholder = "",
   onConfirm,
   onCancel,
@@ -33,70 +33,192 @@ export default function ConfirmModal({
     if (!isOpen) setValue("");
   }, [isOpen]);
 
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => { if (e.key === "Escape") onCancel(); };
+    document.addEventListener("keydown", handler);
+    return () => document.removeEventListener("keydown", handler);
+  }, [onCancel]);
+
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      {/* Backdrop */}
+    /* Backdrop */
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 1000,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: 16,
+      }}
+    >
       <div
-        className="absolute inset-0 bg-black/70 backdrop-blur-sm"
+        style={{
+          position: "absolute",
+          inset: 0,
+          background: "rgba(0,0,0,0.28)",
+          backdropFilter: "blur(2px)",
+        }}
         onClick={onCancel}
       />
 
-      {/* Modal */}
-      <div className="relative bg-[#111] border border-[#222] rounded-xl shadow-2xl w-full max-w-md p-6">
+      {/* Modal card */}
+      <div
+        style={{
+          position: "relative",
+          background: "var(--white)",
+          border: "1px solid var(--line)",
+          borderRadius: "var(--r3)",
+          boxShadow: "var(--shadow-lg)",
+          width: "100%",
+          maxWidth: 460,
+          animation: "fadeIn 0.18s ease",
+        }}
+      >
         {/* Header */}
-        <div className="flex items-start justify-between mb-4">
+        <div
+          style={{
+            padding: "18px 24px",
+            borderBottom: "1px solid var(--line2)",
+            display: "flex",
+            alignItems: "flex-start",
+            justifyContent: "space-between",
+            gap: 12,
+          }}
+        >
           <div>
-            <h3 className="text-white font-mono font-bold text-base">{title}</h3>
-            <p className="text-zinc-400 font-mono text-xs mt-1 leading-relaxed">
+            <h3
+              style={{ fontSize: 15, fontWeight: 600, color: "var(--black)", marginBottom: 4 }}
+            >
+              {title}
+            </h3>
+            <p
+              style={{ fontSize: 13, color: "var(--muted)", lineHeight: 1.6 }}
+            >
               {message}
             </p>
           </div>
           <button
             onClick={onCancel}
-            className="text-zinc-600 hover:text-white transition-colors ml-4 flex-shrink-0"
+            style={{
+              width: 28,
+              height: 28,
+              borderRadius: 6,
+              border: "1px solid var(--line)",
+              background: "transparent",
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              fontSize: 14,
+              color: "var(--muted)",
+              flexShrink: 0,
+              marginTop: 2,
+            }}
           >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            ✕
           </button>
         </div>
 
-        {/* Optional input */}
-        {withInput && (
-          <div className="mb-5">
-            <label className="block text-[11px] font-mono text-zinc-400 mb-1.5 tracking-widest">
-              {inputLabel.toUpperCase()}
-            </label>
-            <textarea
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              placeholder={inputPlaceholder}
-              rows={3}
-              className="w-full bg-[#0d0d0d] border border-[#2a2a2a] rounded-lg px-3 py-2 text-sm text-white font-mono placeholder:text-zinc-700 focus:outline-none focus:border-[#ff7900] transition-colors resize-none"
-            />
-          </div>
-        )}
+        {/* Body */}
+        <div style={{ padding: "20px 24px" }}>
+          {withInput && (
+            <div style={{ marginBottom: 20 }}>
+              <label
+                style={{
+                  display: "block",
+                  fontSize: 12,
+                  fontWeight: 500,
+                  color: "var(--text)",
+                  marginBottom: 6,
+                }}
+              >
+                {inputLabel}
+              </label>
+              <textarea
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+                placeholder={inputPlaceholder}
+                rows={3}
+                style={{
+                  width: "100%",
+                  background: "var(--bg)",
+                  border: "1px solid var(--line)",
+                  borderRadius: "var(--r)",
+                  padding: "10px 12px",
+                  fontSize: 13,
+                  color: "var(--text)",
+                  fontFamily: "var(--sans)",
+                  resize: "vertical",
+                  outline: "none",
+                  lineHeight: 1.6,
+                  transition: "border-color 0.15s",
+                }}
+                onFocus={(e) => {
+                  e.target.style.borderColor = "var(--orange)";
+                  e.target.style.boxShadow = "0 0 0 3px rgba(255,121,0,0.1)";
+                }}
+                onBlur={(e) => {
+                  e.target.style.borderColor = "var(--line)";
+                  e.target.style.boxShadow = "none";
+                }}
+              />
+            </div>
+          )}
 
-        {/* Actions */}
-        <div className="flex gap-3 justify-end">
-          <button
-            onClick={onCancel}
-            className="px-4 py-2 text-xs font-mono text-zinc-400 hover:text-white border border-[#2a2a2a] hover:border-zinc-500 rounded-lg transition-all"
-          >
-            {cancelLabel.toUpperCase()}
-          </button>
-          <button
-            onClick={() => onConfirm(withInput ? value : undefined)}
-            className={`px-4 py-2 text-xs font-mono font-bold rounded-lg transition-all ${
-              danger
-                ? "bg-red-500/90 hover:bg-red-500 text-white"
-                : "bg-[#ff7900] hover:bg-[#e86e00] text-black"
-            }`}
-          >
-            {confirmLabel.toUpperCase()}
-          </button>
+          {/* Actions */}
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+            <button
+              onClick={onCancel}
+              style={{
+                fontSize: 13,
+                fontWeight: 500,
+                padding: "8px 16px",
+                borderRadius: "var(--r)",
+                border: "1px solid var(--line)",
+                background: "var(--white)",
+                color: "var(--muted)",
+                cursor: "pointer",
+                transition: "all 0.15s",
+                fontFamily: "var(--sans)",
+              }}
+              onMouseEnter={(e) => {
+                (e.target as HTMLButtonElement).style.borderColor = "var(--hint)";
+                (e.target as HTMLButtonElement).style.color = "var(--text)";
+              }}
+              onMouseLeave={(e) => {
+                (e.target as HTMLButtonElement).style.borderColor = "var(--line)";
+                (e.target as HTMLButtonElement).style.color = "var(--muted)";
+              }}
+            >
+              {cancelLabel}
+            </button>
+            <button
+              onClick={() => onConfirm(withInput ? value : undefined)}
+              style={{
+                fontSize: 13,
+                fontWeight: 500,
+                padding: "8px 18px",
+                borderRadius: "var(--r)",
+                border: "none",
+                background: danger ? "var(--red)" : "var(--orange)",
+                color: "#fff",
+                cursor: "pointer",
+                transition: "all 0.15s",
+                fontFamily: "var(--sans)",
+              }}
+              onMouseEnter={(e) => {
+                (e.target as HTMLButtonElement).style.opacity = "0.88";
+              }}
+              onMouseLeave={(e) => {
+                (e.target as HTMLButtonElement).style.opacity = "1";
+              }}
+            >
+              {confirmLabel}
+            </button>
+          </div>
         </div>
       </div>
     </div>

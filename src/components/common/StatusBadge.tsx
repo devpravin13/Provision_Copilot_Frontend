@@ -7,14 +7,39 @@ interface Props {
 
 export default function StatusBadge({ status, size = "md" }: Props) {
   const config = getStatusConfig(status);
-  const textSize = size === "sm" ? "text-[10px]" : "text-[11px]";
-  const padding  = size === "sm" ? "px-1.5 py-0.5" : "px-2 py-0.5";
+  const isSmall = size === "sm";
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 font-mono font-medium rounded-full ${textSize} ${padding} ${config.className}`}
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 5,
+        fontWeight: 500,
+        fontFamily: "var(--sans)",
+        borderRadius: 20,
+        border: `1px solid ${config.borderColor}`,
+        background: config.bg,
+        color: config.color,
+        fontSize: isSmall ? 10 : 11,
+        padding: isSmall ? "2px 8px" : "4px 10px",
+        lineHeight: 1.4,
+        whiteSpace: "nowrap",
+      }}
     >
-      <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${config.dot}`} />
+      <span
+        style={{
+          width: isSmall ? 5 : 6,
+          height: isSmall ? 5 : 6,
+          borderRadius: "50%",
+          background: config.color,
+          flexShrink: 0,
+          animation:
+            status === "Provisioning" || status === "Running"
+              ? "pulse 1.4s ease-in-out infinite"
+              : "none",
+        }}
+      />
       {config.label}
     </span>
   );

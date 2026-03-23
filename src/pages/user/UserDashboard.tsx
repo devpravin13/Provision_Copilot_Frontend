@@ -9,10 +9,50 @@ import StatusBadge from "../../components/common/StatusBadge";
 import ConfirmModal from "../../components/common/ConfirmModal";
 import { formatDateShort, formatDate, getExpiryDisplay } from "../../utils/dates";
 
-// Completed is NOT terminal — keeps polling to catch Deleted transition
 const TERMINAL = ["Failed", "Rejected", "Deleted"];
 
-// ─── Request Card ─────────────────────────────────────────────────────────────
+/* ─────────────────────────────────────────────
+   INFO TILE
+───────────────────────────────────────────── */
+function InfoTile({ label, value, mono = false }: { label: string; value: React.ReactNode; mono?: boolean }) {
+  return (
+    <div
+      style={{
+        background: "var(--bg)",
+        border: "1px solid var(--line2)",
+        borderRadius: "var(--r)",
+        padding: "8px 12px",
+      }}
+    >
+      <div
+        style={{
+          fontSize: 10,
+          fontWeight: 500,
+          color: "var(--hint)",
+          marginBottom: 3,
+          textTransform: "uppercase",
+          letterSpacing: "0.05em",
+        }}
+      >
+        {label}
+      </div>
+      <div
+        style={{
+          fontSize: 12,
+          color: "var(--text)",
+          fontFamily: mono ? "var(--mono)" : "var(--sans)",
+          fontWeight: 500,
+        }}
+      >
+        {value || "—"}
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────────
+   REQUEST CARD
+───────────────────────────────────────────── */
 function RequestCard({
   req,
   onRequestDeletion,
@@ -20,23 +60,14 @@ function RequestCard({
   req: RequestSummary;
   onRequestDeletion: (resourceId: number, vnetName: string) => void;
 }) {
-  const [liveStatus, setLiveStatus]   = useState(req.status);
-  const [liveHistory, setLiveHistory] = useState(req.statusHistory ?? []);
+  const [liveStatus, setLiveStatus]     = useState(req.status);
+  const [liveHistory, setLiveHistory]   = useState(req.statusHistory ?? []);
   const [livePipeline, setLivePipeline] = useState(req.pipelineRun);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyOpen, setHistoryOpen]   = useState(false);
 
-  // Sync from parent summary poll
-  useEffect(() => {
-    setLiveStatus(req.status);
-  }, [req.status]);
-
-  useEffect(() => {
-    setLiveHistory(req.statusHistory ?? []);
-  }, [req.statusHistory]);
-
-  useEffect(() => {
-    setLivePipeline(req.pipelineRun);
-  }, [req.pipelineRun]);
+  useEffect(() => { setLiveStatus(req.status); },              [req.status]);
+  useEffect(() => { setLiveHistory(req.statusHistory ?? []); }, [req.statusHistory]);
+  useEffect(() => { setLivePipeline(req.pipelineRun); },       [req.pipelineRun]);
 
   const isTerminal = TERMINAL.includes(liveStatus);
 
@@ -47,125 +78,241 @@ function RequestCard({
       setLiveHistory(data.statusHistory ?? []);
       if (data.githubRunId) {
         setLivePipeline((p) =>
-          p
-            ? { ...p, githubRunId: data.githubRunId, status: data.pipelineStatus ?? p.status }
-            : null
+          p ? { ...p, githubRunId: data.githubRunId, status: data.pipelineStatus ?? p.status } : null
         );
       }
-    } catch {
-      // silently ignore polling errors
-    }
+    } catch { /* silent */ }
   }, [req.requestId]);
 
   usePolling(pollStatus, 6_000, !isTerminal);
 
-  const expiry = getExpiryDisplay(req.provisionedInfo?.expiryAt);
+  const expiry    = getExpiryDisplay(req.provisionedInfo?.expiryAt);
   const githubUrl = livePipeline?.githubRunId
     ? `https://github.com/OBI-International-Integrator/Provisioning_Pilot/actions/runs/${livePipeline.githubRunId}`
     : null;
 
+  const expiryColor =
+    expiry.className?.includes("red")   ? "var(--red)"   :
+    expiry.className?.includes("amber") ? "var(--amber)" :
+    "var(--text)";
+
   return (
-    <div className="bg-[#0f0f0f] border border-[#1e1e1e] rounded-lg p-4 hover:border-[#2a2a2a] transition-colors">
+    <div
+      style={{
+        background: "var(--white)",
+        border: "1px solid var(--line2)",
+        borderRadius: "var(--r2)",
+        padding: "14px 16px",
+        transition: "border-color 0.15s",
+      }}
+      onMouseEnter={(e) => (e.currentTarget.style.borderColor = "var(--hint)")}
+      onMouseLeave={(e) => (e.currentTarget.style.borderColor = "var(--line2)")}
+    >
       {/* Header row */}
-      <div className="flex items-start justify-between gap-3 flex-wrap">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-white font-mono font-semibold text-sm truncate">
+      <div
+        style={{
+          display: "flex",
+          alignItems: "flex-start",
+          justifyContent: "space-between",
+          gap: 12,
+          flexWrap: "wrap",
+          marginBottom: req.provisionedInfo ? 12 : 0,
+        }}
+      >
+        <div style={{ minWidth: 0 }}>
+          {/* VNet name + badge */}
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              flexWrap: "wrap",
+              marginBottom: 4,
+            }}
+          >
+            <span
+              style={{
+                fontSize: 13,
+                fontWeight: 600,
+                color: "var(--black)",
+                letterSpacing: "-0.01em",
+              }}
+            >
               {req.vnetName}
             </span>
             <StatusBadge status={liveStatus} />
           </div>
-          <div className="flex items-center gap-3 mt-1 flex-wrap">
-            <span className="text-zinc-500 text-xs font-mono">
-              ENV: <span className="text-zinc-300">{req.environment?.toUpperCase() ?? "—"}</span>
+
+          {/* Meta row */}
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 12,
+              flexWrap: "wrap",
+            }}
+          >
+            <span style={{ fontSize: 11, color: "var(--hint)" }}>
+              Env: <span style={{ color: "var(--muted)", fontWeight: 500 }}>{req.environment?.toUpperCase() ?? "—"}</span>
             </span>
-            <span className="text-zinc-500 text-xs font-mono">
-              REQ #{req.requestId}
+            <span style={{ fontSize: 11, color: "var(--hint)", fontFamily: "var(--mono)" }}>
+              #{req.requestId}
             </span>
-            <span className="text-zinc-500 text-xs font-mono">
+            <span style={{ fontSize: 11, color: "var(--hint)" }}>
               {formatDateShort(req.createdAt)}
             </span>
+            {req.comment && (
+              <span
+                style={{
+                  fontSize: 11,
+                  color: "var(--red)",
+                  background: "var(--red-bg)",
+                  border: "1px solid var(--red-border)",
+                  padding: "1px 7px",
+                  borderRadius: 4,
+                }}
+              >
+                {req.comment}
+              </span>
+            )}
           </div>
         </div>
 
-        {/* Deletion button — only if Completed and not deleted */}
-        {liveStatus === "Completed" &&
-          req.provisionedInfo &&
-          !req.provisionedInfo.isDeleted &&
-          !req.provisionedInfo.deletionStatus && (
-            <button
-              onClick={() => onRequestDeletion(req.provisionedInfo!.resourceId, req.vnetName)}
-              className="text-[10px] font-mono text-red-400 hover:text-red-300 border border-red-500/20 hover:border-red-500/40 px-2.5 py-1 rounded transition-all flex-shrink-0"
-            >
-              REQUEST DELETION
-            </button>
-          )}
+        {/* Action badges */}
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+          {liveStatus === "Completed" &&
+            req.provisionedInfo &&
+            !req.provisionedInfo.isDeleted &&
+            !req.provisionedInfo.deletionStatus && (
+              <button
+                onClick={() => onRequestDeletion(req.provisionedInfo!.resourceId, req.vnetName)}
+                style={{
+                  fontSize: 11,
+                  fontWeight: 500,
+                  padding: "4px 10px",
+                  borderRadius: "var(--r)",
+                  border: "1px solid var(--red-border)",
+                  background: "var(--white)",
+                  color: "var(--red)",
+                  cursor: "pointer",
+                  transition: "all 0.15s",
+                  fontFamily: "var(--sans)",
+                  whiteSpace: "nowrap",
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = "var(--red-bg)")}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "var(--white)")}
+              >
+                Request deletion
+              </button>
+            )}
 
-        {/* Pending deletion badge */}
-        {req.provisionedInfo?.deletionStatus === "Pending" && (
-          <span className="text-[10px] font-mono text-orange-400 border border-orange-500/20 px-2.5 py-1 rounded flex-shrink-0">
-            DELETION PENDING
-          </span>
-        )}
+          {req.provisionedInfo?.deletionStatus === "Pending" && (
+            <span
+              style={{
+                fontSize: 11,
+                fontWeight: 500,
+                padding: "4px 10px",
+                borderRadius: "var(--r)",
+                border: "1px solid var(--amber-border)",
+                background: "var(--amber-bg)",
+                color: "var(--amber)",
+                whiteSpace: "nowrap",
+              }}
+            >
+              Deletion pending
+            </span>
+          )}
+        </div>
       </div>
 
-      {/* Provisioned info */}
+      {/* Provisioned info tiles */}
       {req.provisionedInfo && (
-        <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <div className="bg-[#0a0a0a] rounded px-2.5 py-1.5">
-            <div className="text-[10px] font-mono text-zinc-600 mb-0.5">IP / CIDR</div>
-            <div className="text-xs font-mono text-zinc-300">
-              {req.provisionedInfo.ipAddress || "—"}
-            </div>
-          </div>
-          <div className="bg-[#0a0a0a] rounded px-2.5 py-1.5">
-            <div className="text-[10px] font-mono text-zinc-600 mb-0.5">ALLOCATED</div>
-            <div className="text-xs font-mono text-zinc-300">
-              {formatDateShort(req.provisionedInfo.allocatedAt)}
-            </div>
-          </div>
-          <div className="bg-[#0a0a0a] rounded px-2.5 py-1.5">
-            <div className="text-[10px] font-mono text-zinc-600 mb-0.5">EXPIRY</div>
-            <div className={`text-xs font-mono ${expiry.className}`}>
-              {expiry.label}
-            </div>
-          </div>
-          <div className="bg-[#0a0a0a] rounded px-2.5 py-1.5">
-            <div className="text-[10px] font-mono text-zinc-600 mb-0.5">PIPELINE</div>
-            <div className="text-xs font-mono">
-              {githubUrl ? (
-                <a href={githubUrl} target="_blank" rel="noopener noreferrer" className="text-[#ff7900] hover:underline">
-                  {livePipeline?.status ?? "View"}
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(4, minmax(0,1fr))",
+            gap: 8,
+            marginBottom: liveHistory.length > 0 ? 12 : 0,
+          }}
+        >
+          <InfoTile label="IP / CIDR"  value={req.provisionedInfo.ipAddress} mono />
+          <InfoTile label="Allocated"  value={formatDateShort(req.provisionedInfo.allocatedAt)} />
+          <InfoTile
+            label="Expiry"
+            value={<span style={{ color: expiryColor }}>{expiry.label}</span>}
+          />
+          <InfoTile
+            label="Pipeline"
+            value={
+              githubUrl ? (
+                <a
+                  href={githubUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    color: "var(--orange-dark)",
+                    textDecoration: "none",
+                    fontWeight: 500,
+                  }}
+                >
+                  {livePipeline?.status ?? "View"} →
                 </a>
               ) : (
-                <span className="text-zinc-500">—</span>
-              )}
-            </div>
-          </div>
+                <span style={{ color: "var(--hint)" }}>—</span>
+              )
+            }
+          />
         </div>
       )}
 
       {/* Status timeline toggle */}
       {liveHistory.length > 0 && (
-        <div className="mt-3">
+        <div>
           <button
-            onClick={() => setHistoryOpen(!historyOpen)}
-            className="text-[10px] font-mono text-zinc-600 hover:text-zinc-400 transition-colors flex items-center gap-1"
+            onClick={() => setHistoryOpen((s) => !s)}
+            style={{
+              background: "none",
+              border: "none",
+              cursor: "pointer",
+              fontSize: 11,
+              fontWeight: 500,
+              color: "var(--hint)",
+              display: "flex",
+              alignItems: "center",
+              gap: 5,
+              fontFamily: "var(--sans)",
+              padding: 0,
+              transition: "color 0.15s",
+            }}
+            onMouseEnter={(e) => (e.currentTarget.style.color = "var(--muted)")}
+            onMouseLeave={(e) => (e.currentTarget.style.color = "var(--hint)")}
           >
-            <span>{historyOpen ? "▼" : "▶"}</span>
-            STATUS TIMELINE ({liveHistory.length} events)
+            <span style={{ fontSize: 9 }}>{historyOpen ? "▼" : "▶"}</span>
+            Status timeline ({liveHistory.length} events)
           </button>
 
           {historyOpen && (
-            <div className="mt-2 space-y-1.5 pl-2 border-l border-[#2a2a2a]">
+            <div
+              style={{
+                marginTop: 10,
+                paddingLeft: 14,
+                borderLeft: "2px solid var(--orange-mid)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+              }}
+            >
               {liveHistory.map((h, i) => (
-                <div key={i} className="flex items-center gap-3">
+                <div
+                  key={i}
+                  style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}
+                >
                   <StatusBadge status={h.status} size="sm" />
-                  <span className="text-zinc-500 text-[10px] font-mono">
+                  <span style={{ fontSize: 11, color: "var(--hint)" }}>
                     {formatDate(h.changedAt)}
                   </span>
                   {h.changedBy && (
-                    <span className="text-zinc-600 text-[10px] font-mono">
+                    <span style={{ fontSize: 11, color: "var(--hint)" }}>
                       · {h.changedBy}
                     </span>
                   )}
@@ -179,7 +326,9 @@ function RequestCard({
   );
 }
 
-// ─── Project Card ─────────────────────────────────────────────────────────────
+/* ─────────────────────────────────────────────
+   PROJECT CARD
+───────────────────────────────────────────── */
 function ProjectCard({
   project,
   onDelete,
@@ -190,55 +339,149 @@ function ProjectCard({
   onRequestDeletion: (resourceId: number, vnetName: string) => void;
 }) {
   const [open, setOpen] = useState(true);
-  const requests   = project.requests ?? [];
-  const canDelete  = requests.length === 0;
+  const requests  = project.requests ?? [];
+  const canDelete = requests.length === 0;
 
   return (
-    <div className="border border-[#1e1e1e] rounded-xl overflow-hidden">
+    <div
+      style={{
+        background: "var(--white)",
+        border: "1px solid var(--line)",
+        borderRadius: "var(--r3)",
+        boxShadow: "var(--shadow)",
+        overflow: "hidden",
+      }}
+    >
       {/* Project header */}
       <div
-        className="flex items-center justify-between px-4 py-3 bg-[#111] cursor-pointer hover:bg-[#141414] transition-colors"
-        onClick={() => setOpen(!open)}
+        onClick={() => setOpen((s) => !s)}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: "13px 18px",
+          background: "var(--white)",
+          cursor: "pointer",
+          borderBottom: open ? "1px solid var(--line2)" : "none",
+          transition: "background 0.12s",
+          userSelect: "none",
+        }}
+        onMouseEnter={(e) => (e.currentTarget.style.background = "var(--bg)")}
+        onMouseLeave={(e) => (e.currentTarget.style.background = "var(--white)")}
       >
-        <div className="flex items-center gap-3">
-          <span className="text-[#ff7900] font-mono text-xs">{open ? "▼" : "▶"}</span>
-          <span className="text-white font-mono font-semibold text-sm">
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          {/* Chevron */}
+          <span
+            style={{
+              fontSize: 10,
+              color: "var(--orange)",
+              transition: "transform 0.2s",
+              transform: open ? "rotate(0deg)" : "rotate(-90deg)",
+              display: "inline-block",
+            }}
+          >
+            ▼
+          </span>
+
+          {/* Project name */}
+          <span
+            style={{
+              fontSize: 14,
+              fontWeight: 600,
+              color: "var(--black)",
+              letterSpacing: "-0.01em",
+            }}
+          >
             {project.projectName}
           </span>
-          <span className="text-zinc-600 text-[10px] font-mono bg-[#0a0a0a] border border-[#1e1e1e] px-2 py-0.5 rounded-full">
+
+          {/* VNet count chip */}
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 500,
+              padding: "2px 8px",
+              borderRadius: 10,
+              background: "var(--bg)",
+              border: "1px solid var(--line)",
+              color: "var(--muted)",
+              fontFamily: "var(--mono)",
+            }}
+          >
             {requests.length} VNet{requests.length !== 1 ? "s" : ""}
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="text-zinc-600 text-[10px] font-mono hidden sm:block">
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span style={{ fontSize: 11, color: "var(--hint)" }}>
             {formatDateShort(project.createdAt)}
           </span>
+
           {canDelete && (
             <button
               onClick={(e) => {
                 e.stopPropagation();
                 onDelete(project.projectId, project.projectName);
               }}
-              className="text-[10px] font-mono text-zinc-600 hover:text-red-400 border border-[#2a2a2a] hover:border-red-500/30 px-2 py-0.5 rounded transition-all"
+              style={{
+                fontSize: 11,
+                fontWeight: 500,
+                padding: "4px 10px",
+                borderRadius: "var(--r)",
+                border: "1px solid var(--line)",
+                background: "transparent",
+                color: "var(--muted)",
+                cursor: "pointer",
+                transition: "all 0.15s",
+                fontFamily: "var(--sans)",
+              }}
+              onMouseEnter={(e) => {
+                (e.currentTarget.style.borderColor = "var(--red-border)");
+                (e.currentTarget.style.color = "var(--red)");
+                (e.currentTarget.style.background = "var(--red-bg)");
+              }}
+              onMouseLeave={(e) => {
+                (e.currentTarget.style.borderColor = "var(--line)");
+                (e.currentTarget.style.color = "var(--muted)");
+                (e.currentTarget.style.background = "transparent");
+              }}
             >
-              DELETE
+              Delete project
             </button>
           )}
         </div>
       </div>
 
-      {/* Requests */}
+      {/* Request cards */}
       {open && (
-        <div className="p-3 space-y-2 bg-[#0a0a0a]">
+        <div
+          style={{
+            padding: "12px 14px",
+            background: "var(--surface)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+          }}
+        >
           {requests.length === 0 ? (
-            <div className="text-center py-6">
-              <p className="text-zinc-600 text-xs font-mono">
+            <div style={{ textAlign: "center", padding: "24px 16px" }}>
+              <div style={{ fontSize: 24, opacity: 0.3, marginBottom: 8 }}>☁</div>
+              <p style={{ fontSize: 13, color: "var(--muted)", marginBottom: 10 }}>
                 No VNets in this project yet.
               </p>
               <Link
                 to="/dashboard/new-request"
-                className="text-[#ff7900] text-xs font-mono hover:underline mt-1 inline-block"
+                style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: "var(--orange-dark)",
+                  background: "var(--orange-light)",
+                  border: "1px solid var(--orange-mid)",
+                  padding: "6px 14px",
+                  borderRadius: "var(--r)",
+                  textDecoration: "none",
+                  display: "inline-block",
+                }}
               >
                 + Submit a request
               </Link>
@@ -258,7 +501,9 @@ function ProjectCard({
   );
 }
 
-// ─── Main Dashboard ───────────────────────────────────────────────────────────
+/* ─────────────────────────────────────────────
+   MAIN DASHBOARD
+───────────────────────────────────────────── */
 export default function UserDashboard() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [loading, setLoading]   = useState(true);
@@ -275,17 +520,11 @@ export default function UserDashboard() {
     try {
       const data = await getMySummary();
       setProjects(Array.isArray(data) ? data : []);
-    } catch {
-      // silently ignore on poll
-    } finally {
-      setLoading(false);
-    }
+    } catch { /* silent on poll */ }
+    finally { setLoading(false); }
   }, []);
 
-  useEffect(() => {
-    fetchProjects();
-  }, [fetchProjects]);
-
+  useEffect(() => { fetchProjects(); }, [fetchProjects]);
   usePolling(fetchProjects, 8_000);
 
   const handleDeleteProject = async () => {
@@ -311,84 +550,166 @@ export default function UserDashboard() {
   };
 
   const totalVnets   = projects.reduce((s, p) => s + (p.requests ?? []).length, 0);
-  const activeVnets  = projects.reduce(
-    (s, p) => s + (p.requests ?? []).filter((r) => r.status === "Completed").length, 0
-  );
-  const pendingVnets = projects.reduce(
-    (s, p) => s + (p.requests ?? []).filter((r) => r.status === "Pending").length, 0
-  );
+  const activeVnets  = projects.reduce((s, p) => s + (p.requests ?? []).filter((r) => r.status === "Completed").length, 0);
+  const pendingVnets = projects.reduce((s, p) => s + (p.requests ?? []).filter((r) => r.status === "Pending").length, 0);
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <div className="page-enter" style={{ maxWidth: 860, display: "flex", flexDirection: "column", gap: 24 }}>
+
       {/* Page header */}
-      <div className="flex items-center justify-between flex-wrap gap-3">
+      <div
+        style={{
+          display: "flex",
+          alignItems: "flex-start",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 12,
+        }}
+      >
         <div>
-          <h1 className="text-white font-mono font-bold text-xl tracking-tight">
-            MY RESOURCES
+          <h1
+            style={{
+              fontSize: 22,
+              fontWeight: 600,
+              color: "var(--black)",
+              letterSpacing: "-0.02em",
+              marginBottom: 3,
+            }}
+          >
+            My resources
           </h1>
-          <p className="text-zinc-500 text-xs font-mono mt-0.5">
-            Your provisioned VNets and active requests
+          <p style={{ fontSize: 13, color: "var(--muted)" }}>
+            Your provisioned VNets and active requests · auto-refreshes every 8 s
           </p>
         </div>
+
         <Link
           to="/dashboard/new-request"
-          className="bg-[#ff7900] hover:bg-[#e86e00] text-black font-bold font-mono text-xs px-4 py-2.5 rounded-lg transition-all tracking-widest shadow-lg shadow-[#ff7900]/20"
+          style={{
+            fontSize: 13,
+            fontWeight: 600,
+            padding: "9px 18px",
+            borderRadius: "var(--r)",
+            background: "var(--orange)",
+            color: "#fff",
+            textDecoration: "none",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 6,
+            boxShadow: "0 2px 8px rgba(255,121,0,0.25)",
+            transition: "opacity 0.15s",
+          }}
+          onMouseEnter={(e) => ((e.currentTarget as HTMLAnchorElement).style.opacity = "0.88")}
+          onMouseLeave={(e) => ((e.currentTarget as HTMLAnchorElement).style.opacity = "1")}
         >
-          + NEW REQUEST
+          + New request
         </Link>
       </div>
 
       {/* Stats row */}
-      <div className="grid grid-cols-3 gap-3">
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0,1fr))", gap: 10 }}>
         {[
-          { label: "TOTAL REQUESTS", value: totalVnets  },
-          { label: "ACTIVE VNETS",   value: activeVnets,  accent: true },
-          { label: "PENDING",        value: pendingVnets },
+          { label: "Total requests", value: totalVnets,  accent: false },
+          { label: "Active VNets",   value: activeVnets,  accent: true  },
+          { label: "Pending",        value: pendingVnets, accent: pendingVnets > 0 },
         ].map((stat) => (
           <div
             key={stat.label}
-            className="bg-[#111] border border-[#1e1e1e] rounded-lg px-4 py-3 text-center"
+            style={{
+              background: stat.accent ? "var(--orange-light)" : "var(--white)",
+              border: `1px solid ${stat.accent ? "var(--orange-mid)" : "var(--line)"}`,
+              borderRadius: "var(--r2)",
+              padding: "16px 20px",
+              textAlign: "center",
+              boxShadow: "var(--shadow)",
+            }}
           >
-            <div className={`text-2xl font-bold font-mono ${stat.accent ? "text-[#ff7900]" : "text-white"}`}>
+            <div
+              style={{
+                fontSize: 28,
+                fontWeight: 600,
+                fontFamily: "var(--mono)",
+                color: stat.accent ? "var(--orange-dark)" : "var(--black)",
+                lineHeight: 1,
+                marginBottom: 5,
+              }}
+            >
               {stat.value}
             </div>
-            <div className="text-[10px] font-mono text-zinc-600 mt-0.5 tracking-widest">
+            <div
+              style={{
+                fontSize: 11,
+                color: stat.accent ? "var(--orange-dark)" : "var(--muted)",
+                opacity: stat.accent ? 0.75 : 1,
+              }}
+            >
               {stat.label}
             </div>
           </div>
         ))}
       </div>
 
-      {/* Projects list */}
+      {/* Project list */}
       {loading ? (
-        <div className="space-y-3">
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {[1, 2].map((i) => (
-            <div key={i} className="h-24 bg-[#111] border border-[#1e1e1e] rounded-xl animate-pulse" />
+            <div
+              key={i}
+              style={{
+                height: 90,
+                background: "var(--white)",
+                border: "1px solid var(--line)",
+                borderRadius: "var(--r3)",
+                animation: "pulse 1.5s ease-in-out infinite",
+              }}
+            />
           ))}
         </div>
       ) : projects.length === 0 ? (
-        <div className="text-center py-20 border border-dashed border-[#2a2a2a] rounded-xl">
-          <div className="text-4xl mb-4">☁</div>
-          <p className="text-zinc-400 font-mono text-sm font-semibold">No projects yet</p>
-          <p className="text-zinc-600 font-mono text-xs mt-1 mb-5">
+        /* Empty state */
+        <div
+          style={{
+            background: "var(--white)",
+            border: "1px dashed var(--line)",
+            borderRadius: "var(--r3)",
+            padding: "56px 24px",
+            textAlign: "center",
+            boxShadow: "var(--shadow)",
+          }}
+        >
+          <div style={{ fontSize: 36, opacity: 0.25, marginBottom: 12 }}>☁</div>
+          <p style={{ fontSize: 15, fontWeight: 600, color: "var(--text)", marginBottom: 5 }}>
+            No projects yet
+          </p>
+          <p style={{ fontSize: 13, color: "var(--muted)", marginBottom: 22, lineHeight: 1.6 }}>
             Submit your first VNet provisioning request to get started.
           </p>
           <Link
             to="/dashboard/new-request"
-            className="bg-[#ff7900] hover:bg-[#e86e00] text-black font-bold font-mono text-xs px-5 py-2.5 rounded-lg transition-all tracking-widest"
+            style={{
+              fontSize: 13,
+              fontWeight: 600,
+              padding: "9px 20px",
+              borderRadius: "var(--r)",
+              background: "var(--orange)",
+              color: "#fff",
+              textDecoration: "none",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              boxShadow: "0 2px 8px rgba(255,121,0,0.25)",
+            }}
           >
-            + NEW REQUEST
+            + New request
           </Link>
         </div>
       ) : (
-        <div className="space-y-4">
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           {projects.map((project) => (
             <ProjectCard
               key={project.projectId}
               project={project}
-              onDelete={(id, name) =>
-                setDeleteModal({ open: true, projectId: id, name })
-              }
+              onDelete={(id, name) => setDeleteModal({ open: true, projectId: id, name })}
               onRequestDeletion={(resourceId, vnetName) =>
                 setDeletionModal({ open: true, resourceId, vnetName })
               }
@@ -400,9 +721,9 @@ export default function UserDashboard() {
       {/* Delete project modal */}
       <ConfirmModal
         isOpen={deleteModal.open}
-        title="Delete Project"
-        message={`Are you sure you want to delete "${deleteModal.name}"? This cannot be undone.`}
-        confirmLabel="Delete"
+        title="Delete project"
+        message={`Are you sure you want to delete "${deleteModal.name}"? This action cannot be undone.`}
+        confirmLabel="Delete project"
         danger
         onConfirm={handleDeleteProject}
         onCancel={() => setDeleteModal({ open: false, projectId: 0, name: "" })}
@@ -411,16 +732,14 @@ export default function UserDashboard() {
       {/* Request deletion modal */}
       <ConfirmModal
         isOpen={deletionModal.open}
-        title="Request Deletion"
-        message={`Submit a deletion request for "${deletionModal.vnetName}"? An admin will review and approve.`}
-        confirmLabel="Submit Request"
+        title="Request deletion"
+        message={`Submit a deletion request for "${deletionModal.vnetName}"? An admin will review and approve before it is decommissioned.`}
+        confirmLabel="Submit request"
         withInput
         inputLabel="Reason (optional)"
         inputPlaceholder="e.g. Project decommissioned, no longer needed"
         onConfirm={handleRequestDeletion}
-        onCancel={() =>
-          setDeletionModal({ open: false, resourceId: 0, vnetName: "" })
-        }
+        onCancel={() => setDeletionModal({ open: false, resourceId: 0, vnetName: "" })}
       />
     </div>
   );

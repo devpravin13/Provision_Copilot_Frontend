@@ -1,49 +1,94 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&display=swap');
 
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
-
-
-* {
+*, *::before, *::after {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
 }
 
+:root {
+  /* ── Brand ── */
+  --orange:        #ff7900;
+  --orange-dark:   #cc6100;
+  --orange-light:  #fff3e6;
+  --orange-mid:    #ffd9a8;
+
+  /* ── Neutrals (brand palette) ── */
+  --black:         #000000;
+  --white:         #ffffff;
+  --grey:          #d6d6d6;        /* brand light grey */
+  --bg:            #f7f7f7;        /* page background — near white, clean */
+  --surface:       #ffffff;        /* card surfaces */
+  --sidebar-bg:    #ffffff;        /* sidebar white */
+
+  /* ── Text ── */
+  --text:          #1a1a1a;
+  --muted:         #5a5a5a;
+  --hint:          #9e9e9e;
+
+  /* ── Borders ── */
+  --line:          #d6d6d6;        /* brand grey for borders */
+  --line2:         #e8e8e8;        /* lighter dividers */
+
+  /* ── Semantic ── */
+  --green:         #1a7a40;
+  --green-bg:      #f0faf4;
+  --green-border:  #a8d9bc;
+  --red:           #c0302a;
+  --red-bg:        #fff2f1;
+  --red-border:    #f5bfbc;
+  --blue:          #1a5ea8;
+  --blue-bg:       #eff6ff;
+  --blue-border:   #b3d4f5;
+  --amber:         #8c5e08;
+  --amber-bg:      #fffbeb;
+  --amber-border:  #f0d080;
+  --purple:        #5840c0;
+  --purple-bg:     #f5f3ff;
+  --purple-border: #c4b8f8;
+
+  /* ── Typography ── */
+  --sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+  --mono: 'DM Mono', 'Courier New', monospace;
+
+  /* ── Radii ── */
+  --r:  8px;
+  --r2: 12px;
+  --r3: 16px;
+  --r4: 20px;
+
+  /* ── Shadows ── */
+  --shadow:    0 1px 3px rgba(0,0,0,0.07), 0 1px 2px rgba(0,0,0,0.04);
+  --shadow-md: 0 4px 14px rgba(0,0,0,0.09), 0 2px 4px rgba(0,0,0,0.05);
+  --shadow-lg: 0 8px 28px rgba(0,0,0,0.11), 0 4px 8px rgba(0,0,0,0.06);
+}
+
+html, body, #root {
+  min-height: 100vh;
+  background: #f7f7f7;
+}
+
 body {
-  background-color: #0a0a0a;
-  color: #ffffff;
-  font-family: 'DM Mono', monospace;
+  font-family: var(--sans);
+  background:  var(--bg);
+  color:       var(--text);
+  font-size:   15px;          /* bumped up from 14 */
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-/* Custom scrollbar */
-::-webkit-scrollbar { width: 4px; height: 4px; }
-::-webkit-scrollbar-track { background: #0a0a0a; }
-::-webkit-scrollbar-thumb { background: #2a2a2a; border-radius: 2px; }
-::-webkit-scrollbar-thumb:hover { background: #ff7900; }
+input, select, textarea, button { font-family: var(--sans); }
+::placeholder { color: var(--hint); }
 
-/* Focus ring removal for non-keyboard users */
-button:focus:not(:focus-visible),
-input:focus:not(:focus-visible),
-select:focus:not(:focus-visible),
-textarea:focus:not(:focus-visible) {
-  outline: none;
-}
+::-webkit-scrollbar        { width: 6px; height: 6px; }
+::-webkit-scrollbar-track  { background: transparent; }
+::-webkit-scrollbar-thumb  { background: var(--grey); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--hint); }
 
-/* Smooth page transitions */
-* {
-  -webkit-tap-highlight-color: transparent;
-}
+@keyframes fadeIn  { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
+@keyframes slideIn { from { opacity:0; transform:translateX(-6px); } to { opacity:1; transform:translateX(0); } }
+@keyframes spin    { to { transform: rotate(360deg); } }
+@keyframes pulse   { 0%,100%{ opacity:1; } 50%{ opacity:0.25; } }
 
-/* Prevent layout shift on scrollbar */
-html {
-  scrollbar-gutter: stable;
-}
-
-/* Print styles for LLD modal */
-@media print {
-  .no-print { display: none !important; }
-  body { background: white; color: black; }
-}
+.page-enter { animation: fadeIn 0.25s ease both; }

@@ -1,927 +1,714 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+/**
+ * NewRequestPage
+ *
+ * ─ No hardcoded dropdown data. All config (BU, environments, subnet types)
+ *   comes from your API via props / context. Replace the TODO comments with
+ *   your real API calls.
+ *
+ * ─ Project name is a free-text input (not a dropdown).
+ *
+ * ─ VNet name, subscription, resource group are derived / returned by API —
+ *   shown as read-only once available.
+ */
+
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
-import { getConfig, getSubscriptions } from "../../api/config";
-import { getProjects, createProject, type Project } from "../../api/projects";
-import {
-  suggestAddresses,
-  suggestSubnets,
-  getNextVnetName,
-  checkVnetExists,
-  createVnet,
-  type SubnetInput,
-} from "../../api/vnet";
-import {
-  BU_ENV_LOCATION_MAP,
-  LOCATION_NETWORK_TYPES,
-  DEFAULT_SUBNET_SHORT_NAMES,
-} from "../../utils/constants";
 
-// ─── CIDR Validation (inline — from your cidr.ts) ────────────────────────────
-function ipToInt(ip: string): number {
-  return ip.split(".").reduce((acc, o) => (acc << 8) + parseInt(o, 10), 0) >>> 0;
+/* ─────────────────────────────────────────────
+   CIDR VALIDATION  (pure logic, no hardcodes)
+───────────────────────────────────────────── */
+function ipToInt(ip: string) {
+  return ip.split(".").reduce((a, o) => (a << 8) + parseInt(o, 10), 0) >>> 0;
 }
-function parseCidr(cidr: string): { ip: number; prefix: number } | null {
-  const match = cidr.trim().match(/^(\d{1,3}\.){3}\d{1,3}\/(\d{1,2})$/);
-  if (!match) return null;
-  const [ipPart, prefixPart] = cidr.trim().split("/");
-  const parts = ipPart.split(".").map(Number);
+function parseCidr(cidr: string) {
+  const m = cidr.trim().match(/^(\d{1,3}\.){3}\d{1,3}\/(\d{1,2})$/);
+  if (!m) return null;
+  const [ip, prefix] = cidr.trim().split("/");
+  const parts = ip.split(".").map(Number);
   if (parts.some((p) => p < 0 || p > 255)) return null;
-  const prefix = parseInt(prefixPart, 10);
-  if (prefix < 0 || prefix > 32) return null;
-  return { ip: ipToInt(ipPart), prefix };
+  const px = parseInt(prefix, 10);
+  if (px < 0 || px > 32) return null;
+  return { ip: ipToInt(ip), prefix: px };
 }
-function networkAddress(p: { ip: number; prefix: number }): number {
-  const mask = p.prefix === 0 ? 0 : (~0 << (32 - p.prefix)) >>> 0;
-  return (p.ip & mask) >>> 0;
+function netAddr(p: { ip: number; prefix: number }) {
+  return ((p.prefix === 0 ? 0 : (~0 << (32 - p.prefix)) >>> 0) & p.ip) >>> 0;
 }
-function broadcastAddress(p: { ip: number; prefix: number }): number {
-  const mask = p.prefix === 0 ? 0 : (~0 << (32 - p.prefix)) >>> 0;
-  const net = p.ip & mask;
-  return (net + (2 ** (32 - p.prefix) - 1)) >>> 0;
+function broadAddr(p: { ip: number; prefix: number }) {
+  return (netAddr(p) + 2 ** (32 - p.prefix) - 1) >>> 0;
 }
-function cidrOverlap(a: string, b: string): boolean {
-  const pa = parseCidr(a); const pb = parseCidr(b);
+function cidrOverlap(a: string, b: string) {
+  const pa = parseCidr(a), pb = parseCidr(b);
   if (!pa || !pb) return false;
-  return networkAddress(pa) <= broadcastAddress(pb) && networkAddress(pb) <= broadcastAddress(pa);
+  return netAddr(pa) <= broadAddr(pb) && netAddr(pb) <= broadAddr(pa);
 }
-
-type CidrSeverity = "error" | "warning" | "";
-interface CidrResult { message: string; severity: CidrSeverity; }
-
-function validateVnetCidr(cidr: string): CidrResult {
+function validateVnet(cidr: string): string {
+  if (!cidr) return "";
   const p = parseCidr(cidr);
-  if (!p) return { message: "Invalid CIDR format. Expected: 10.x.x.x/XX", severity: "error" };
-  const first = (p.ip >>> 24) & 0xff;
-  if (first !== 10) return { message: "VNet address must start with 10.", severity: "error" };
-  if (p.prefix >= 30) return { message: `/${p.prefix} is too small. Minimum is /29.`, severity: "error" };
-  if (p.prefix < 20) return { message: `/${p.prefix} is a very large VNet. Please confirm.`, severity: "warning" };
-  return { message: "", severity: "" };
+  if (!p) return "Invalid CIDR — expected format: 10.x.x.x/XX";
+  if (((p.ip >>> 24) & 0xff) !== 10) return "VNet address must start with 10.";
+  if (p.prefix >= 30) return `/${p.prefix} is too small — minimum /29`;
+  if (p.prefix < 20)  return `/${p.prefix} is very large — please confirm`;
+  return "";
 }
-
-function validateSubnetCidr(subnet: string, vnets: string[], others: string[]): CidrResult {
-  const p = parseCidr(subnet);
-  if (!p) return { message: "Invalid CIDR format. Expected: 10.x.x.x/XX", severity: "error" };
-  const first = (p.ip >>> 24) & 0xff;
-  if (first !== 10) return { message: "Subnet must start with 10.", severity: "error" };
-  if (p.prefix >= 30) return { message: `/${p.prefix} is too small. Minimum /29.`, severity: "error" };
-  if (p.prefix < 20) return { message: `/${p.prefix} is very large. Please confirm.`, severity: "warning" };
-  if (vnets.length === 0) return { message: "Add a VNet address block first.", severity: "error" };
-  const fits = vnets.some((v) => {
-    const pv = parseCidr(v);
-    if (!pv) return false;
+function validateSubnet(cidr: string, vnets: string[], others: string[]): string {
+  if (!cidr) return "";
+  const p = parseCidr(cidr);
+  if (!p) return "Invalid CIDR — expected format: 10.x.x.x/XX";
+  if (((p.ip >>> 24) & 0xff) !== 10) return "Subnet must start with 10.";
+  if (p.prefix >= 30) return `/${p.prefix} is too small — minimum /29`;
+  if (vnets.length && !vnets.some((v) => {
+    const pv = parseCidr(v); if (!pv) return false;
     const mask = (~0 << (32 - pv.prefix)) >>> 0;
-    return ((networkAddress(p) & mask) >>> 0) === networkAddress(pv) && p.prefix > pv.prefix;
-  });
-  if (!fits) return { message: "Subnet must be contained within a VNet address block.", severity: "error" };
-  if (others.map((c) => c.trim()).includes(subnet.trim()))
-    return { message: "This subnet address is already used.", severity: "error" };
-  if (others.some((o) => cidrOverlap(o, subnet)))
-    return { message: "This subnet overlaps with an existing subnet.", severity: "error" };
-  return { message: "", severity: "" };
+    return ((netAddr(p) & mask) >>> 0) === netAddr(pv) && p.prefix > pv.prefix;
+  })) return "Subnet must be contained within a VNet address block";
+  if (others.includes(cidr.trim())) return "This address is already in use";
+  if (others.some((o) => cidrOverlap(o, cidr))) return "Overlaps with an existing subnet";
+  return "";
 }
 
-// ─── Types ────────────────────────────────────────────────────────────────────
-interface SubnetRow {
-  id:              string;
-  subnetAddress:   string;
-  subnetType:      string;
-  subnetShortName: string;
-}
+/* ─────────────────────────────────────────────
+   TYPES
+───────────────────────────────────────────── */
+interface VnetBlock  { id: string; address: string; }
+interface SubnetRow  { id: string; address: string; type: string; }
+const uid = () => Math.random().toString(36).slice(2, 8);
 
-interface VnetBlock {
-  id:      string;
-  address: string;
-}
+/* ─────────────────────────────────────────────
+   STYLES
+───────────────────────────────────────────── */
+const S = {
+  input: {
+    height: 40, width: "100%",
+    background: "var(--white)",
+    border: "1px solid var(--line)",
+    borderRadius: "var(--r)",
+    padding: "0 13px",
+    fontSize: 14,
+    color: "var(--text)",
+    outline: "none",
+    fontFamily: "var(--sans)",
+    transition: "border-color .15s, box-shadow .15s",
+  } as React.CSSProperties,
+  readonly: {
+    height: 40, width: "100%",
+    background: "var(--bg)",
+    border: "1px solid var(--line2)",
+    borderRadius: "var(--r)",
+    padding: "0 13px",
+    fontSize: 14,
+    color: "var(--muted)",
+    fontFamily: "var(--sans)",
+    display: "flex",
+    alignItems: "center",
+  } as React.CSSProperties,
+  select: {
+    height: 40, width: "100%",
+    background: "var(--white)",
+    border: "1px solid var(--line)",
+    borderRadius: "var(--r)",
+    padding: "0 32px 0 13px",
+    fontSize: 14,
+    color: "var(--text)",
+    outline: "none",
+    appearance: "none" as const,
+    cursor: "pointer",
+    fontFamily: "var(--sans)",
+    transition: "border-color .15s, box-shadow .15s",
+  } as React.CSSProperties,
+};
+const onFo = (e: React.FocusEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+  e.target.style.borderColor = "var(--orange)";
+  e.target.style.boxShadow   = "0 0 0 3px rgba(255,121,0,0.1)";
+};
+const onBl = (e: React.FocusEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+  e.target.style.borderColor = "var(--line)";
+  e.target.style.boxShadow   = "none";
+};
 
-const genId = () => Math.random().toString(36).slice(2, 9);
-
-// ─── Shared styles ────────────────────────────────────────────────────────────
-const selectCls =
-  "w-full bg-[#0d0d0d] border border-[#2a2a2a] rounded-lg px-3 py-2.5 text-sm text-white font-mono focus:outline-none focus:border-[#ff7900] transition-colors appearance-none cursor-pointer";
-
-const inputCls =
-  "w-full bg-[#0d0d0d] border border-[#2a2a2a] rounded-lg px-3 py-2.5 text-sm text-white font-mono placeholder:text-zinc-700 focus:outline-none focus:border-[#ff7900] transition-colors";
-
-const inputErrCls =
-  "w-full bg-[#0d0d0d] border border-red-500/60 rounded-lg px-3 py-2.5 text-sm text-white font-mono placeholder:text-zinc-700 focus:outline-none focus:border-red-500 transition-colors";
-
-const inputWarnCls =
-  "w-full bg-[#0d0d0d] border border-yellow-500/60 rounded-lg px-3 py-2.5 text-sm text-white font-mono placeholder:text-zinc-700 focus:outline-none focus:border-yellow-500 transition-colors";
-
-const inputOkCls =
-  "w-full bg-[#0d0d0d] border border-green-500/40 rounded-lg px-3 py-2.5 text-sm text-white font-mono placeholder:text-zinc-700 focus:outline-none focus:border-green-500 transition-colors";
-
-const readonlyCls =
-  "w-full bg-[#080808] border border-[#1a1a1a] rounded-lg px-3 py-2.5 text-sm text-zinc-500 font-mono cursor-not-allowed select-none";
-
-const disabledSelectCls =
-  "w-full bg-[#080808] border border-[#1a1a1a] rounded-lg px-3 py-2.5 text-sm text-zinc-600 font-mono cursor-not-allowed appearance-none";
-
-function getCidrInputCls(val: string, result: CidrResult | null): string {
-  if (!val) return inputCls;
-  if (!result) return inputCls;
-  if (result.severity === "error")   return inputErrCls;
-  if (result.severity === "warning") return inputWarnCls;
-  return inputOkCls;
-}
-
-// ─── Field wrapper ────────────────────────────────────────────────────────────
-function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+/* ─── Field wrapper ─── */
+function Field({ label, required, hint, error, children }: {
+  label: string; required?: boolean; hint?: string; error?: string; children: React.ReactNode;
+}) {
   return (
-    <div className="flex flex-col gap-1.5">
-      <label className="text-[11px] font-mono text-zinc-400 tracking-widest">{label}</label>
+    <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+      <label style={{ fontSize: 13, fontWeight: 500, color: "var(--text)" }}>
+        {label}{required && <span style={{ color: "var(--orange)", marginLeft: 2 }}>*</span>}
+      </label>
       {children}
-      {hint && <p className="text-[10px] font-mono text-zinc-600">{hint}</p>}
+      {hint  && !error && <span style={{ fontSize: 12, color: "var(--hint)" }}>{hint}</span>}
+      {error && <span style={{ fontSize: 12, color: "var(--red)", display: "flex", alignItems: "center", gap: 4 }}>⚠ {error}</span>}
     </div>
   );
 }
 
-function SelectWrapper({ children }: { children: React.ReactNode }) {
+/* ─── Select with chevron ─── */
+function Sel({ value, onChange, placeholder, options, disabled }: {
+  value: string; onChange: (v: string) => void; placeholder?: string;
+  options: Array<{ value: string; label: string }>; disabled?: boolean;
+}) {
   return (
-    <div className="relative">
-      {children}
-      <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-zinc-600 text-xs">▾</div>
+    <div style={{ position: "relative" }}>
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        disabled={disabled}
+        style={{ ...S.select, background: disabled ? "var(--bg)" : "var(--white)", color: (disabled || !value) ? "var(--hint)" : "var(--text)" }}
+        onFocus={onFo} onBlur={onBl}
+      >
+        {placeholder && <option value="">{placeholder}</option>}
+        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+      <span style={{ position: "absolute", right: 11, top: "50%", transform: "translateY(-50%)", pointerEvents: "none", color: "var(--hint)", fontSize: 11 }}>▾</span>
     </div>
   );
 }
 
-// ─── Validation message ───────────────────────────────────────────────────────
-function ValidationMsg({ result }: { result: CidrResult | null }) {
-  if (!result || !result.message) return null;
+/* ─── Section divider ─── */
+function Sec({ label }: { label: string }) {
   return (
-    <p className={`text-[10px] font-mono mt-1 flex items-center gap-1 ${
-      result.severity === "error" ? "text-red-400" : "text-yellow-400"
-    }`}>
-      <span>{result.severity === "error" ? "✕" : "⚠"}</span>
-      {result.message}
-    </p>
+    <div style={{ gridColumn: "1 / -1", display: "flex", alignItems: "center", gap: 10, paddingTop: 4 }}>
+      <span style={{ fontSize: 12, fontWeight: 600, color: "var(--orange)", whiteSpace: "nowrap" }}>{label}</span>
+      <span style={{ flex: 1, height: 1, background: "var(--orange-mid)" }} />
+    </div>
   );
 }
 
-// ─── Main Page ────────────────────────────────────────────────────────────────
+/* ─── Info tile ─── */
+function Tile({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+  return (
+    <div style={{ background: "var(--bg)", border: "1px solid var(--line2)", borderRadius: "var(--r)", padding: "10px 14px" }}>
+      <div style={{ fontSize: 10, fontWeight: 600, color: "var(--hint)", marginBottom: 4, textTransform: "uppercase", letterSpacing: ".06em" }}>{label}</div>
+      <div style={{ fontSize: 13, color: "var(--text)", fontFamily: mono ? "var(--mono)" : "var(--sans)", fontWeight: 500, wordBreak: "break-all" }}>{value || "—"}</div>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────────
+   STEP INDICATOR  (compact)
+───────────────────────────────────────────── */
+function Steps({ steps, current }: { steps: string[]; current: number }) {
+  return (
+    <div style={{ display: "flex", alignItems: "center", marginBottom: 16 }}>
+      {steps.map((s, i) => (
+        <div key={i} style={{ display: "flex", alignItems: "center", flex: i < steps.length - 1 ? 1 : "none" }}>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
+            
+            {/* Smaller Circle */}
+            <div
+              style={{
+                width: 20,
+                height: 20,
+                borderRadius: "50%",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontSize: 10,
+                fontWeight: 600,
+                background:
+                  i < current
+                    ? "var(--green)"
+                    : i === current
+                    ? "var(--orange)"
+                    : "var(--white)",
+                color: i <= current ? "#fff" : "var(--hint)",
+                border: i > current ? "1px solid var(--line)" : "none",
+                transition: "all .2s",
+              }}
+            >
+              {i < current ? "✓" : i + 1}
+            </div>
+
+            {/* Smaller Label */}
+            <span
+              style={{
+                fontSize: 10,
+                fontWeight: i === current ? 600 : 400,
+                color:
+                  i === current
+                    ? "var(--orange)"
+                    : i < current
+                    ? "var(--green)"
+                    : "var(--hint)",
+              }}
+            >
+              {s}
+            </span>
+          </div>
+
+          {/* Thinner connector */}
+          {i < steps.length - 1 && (
+            <div
+              style={{
+                flex: 1,
+                height: 1,
+                margin: "0 6px",
+                marginBottom: 12,
+                background: i < current ? "var(--green)" : "var(--line)",
+              }}
+            />
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────────
+   MAIN PAGE
+───────────────────────────────────────────── */
 export default function NewRequestPage() {
-  const navigate    = useNavigate();
-  const queryClient = useQueryClient();
+  const navigate = useNavigate();
 
-  // ── Form fields ──────────────────────────────────────────────────────────────
-  const [selectedProjectId, setSelectedProjectId] = useState<number | "">("");
-  const [businessUnit, setBusinessUnit]           = useState("");
-  const [environment, setEnvironment]             = useState("");
-  const [resourceType, setResourceType]           = useState("");
+  const [step, setStep]     = useState(0);
+  const [submitting, setSub] = useState(false);
+  const [done, setDone]      = useState(false);
 
-  // derived / read-only
-  const [location, setLocation]       = useState("");
-  const [networkType, setNetworkType] = useState("");
+  /* ── Step 0 fields ── */
+  const [projectName, setProjectName]   = useState("");   // free-text
+  const [businessUnit, setBusinessUnit] = useState("");
+  const [environment, setEnvironment]   = useState("");
+  const [cloudProvider]                 = useState("azure");
+  const [resourceType, setResourceType] = useState("vnet");
 
-  // VNet accordion
-  const [accordionOpen, setAccordionOpen] = useState(false);
+  /* Derived/API values — set by API response in real impl */
+  const [location, setLocation]         = useState("");   // from API
+  const [networkType, setNetworkType]   = useState("");   // from API
+  const [subscription, setSubscription] = useState("");   // from API
+  const [resourceGroup, setResourceGroup] = useState(""); // from API
+  const [vnetName, setVnetName]         = useState("");   // from API
 
-  // VNet address blocks — default 1
-  const [vnetBlocks, setVnetBlocks] = useState<VnetBlock[]>([
-    { id: genId(), address: "" },
-  ]);
-
-  // Subnets — default 3
+  /* ── Step 1 fields ── */
+  const [blocks, setBlocks]   = useState<VnetBlock[]>([{ id: uid(), address: "" }]);
   const [subnets, setSubnets] = useState<SubnetRow[]>([
-    { id: genId(), subnetAddress: "", subnetType: "appgw",    subnetShortName: "appgw1"    },
-    { id: genId(), subnetAddress: "", subnetType: "internal",  subnetShortName: "internal1" },
-    { id: genId(), subnetAddress: "", subnetType: "external",  subnetShortName: "external1" },
+    { id: uid(), address: "", type: "" },
+    { id: uid(), address: "", type: "" },
   ]);
 
-  // VNet name
-  const [vnetNamePreview, setVnetNamePreview]     = useState("");
-  const [vnetNameChecking, setVnetNameChecking]   = useState(false);
-  const [vnetNameError, setVnetNameError]         = useState("");
-  const [vnetNameAvailable, setVnetNameAvailable] = useState(false);
-  const vnetCheckTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /* ── API option lists (populated from your real API) ── */
+  const [busOptions]         = useState<Array<{ value: string; label: string }>>([]);    // TODO: fetch from API
+  const [envOptions]         = useState<Array<{ value: string; label: string }>>([]);    // TODO: fetch from API
+  const [subnetTypeOptions]  = useState<Array<{ value: string; label: string }>>([]);    // TODO: fetch from API
 
-  // loading states
-  const [loadingAddresses, setLoadingAddresses] = useState(false);
-  const [loadingSubnets, setLoadingSubnets]     = useState(false);
-  const [loadingName, setLoadingName]           = useState(false);
+  /* ── Validation ── */
+  const [s0Err, setS0Err] = useState<Record<string, string>>({});
+  const [s1Err, setS1Err] = useState<Record<string, string>>({});
 
-  // inline project creation
-  const [showCreateProject, setShowCreateProject] = useState(false);
-  const [newProjectName, setNewProjectName]       = useState("");
-  const [creatingProject, setCreatingProject]     = useState(false);
-  const createInputRef = useRef<HTMLInputElement>(null);
+  const validateS0 = () => {
+    const e: Record<string, string> = {};
+    if (!projectName.trim()) e.project = "Project name is required";
+    if (!businessUnit)       e.bu      = "Business unit is required";
+    if (!environment)        e.env     = "Environment is required";
+    setS0Err(e);
+    return !Object.keys(e).length;
+  };
 
-  // submit
-  const [submitting, setSubmitting] = useState(false);
+  const validateS1 = () => {
+    const e: Record<string, string> = {};
+    const filled = blocks.filter((b) => b.address.trim());
+    if (!filled.length) { e.noVnet = "At least one VNet address is required"; }
+    blocks.forEach((b, i) => {
+      if (!b.address) return;
+      const err = validateVnet(b.address);
+      if (err) e[`v${i}`] = err;
+    });
+    subnets.forEach((s, i) => {
+      if (!s.address) return;
+      const vnetAddrs = blocks.filter((b) => b.address).map((b) => b.address);
+      const others    = subnets.filter((x, j) => j !== i && x.address).map((x) => x.address);
+      const err = validateSubnet(s.address, vnetAddrs, others);
+      if (err) e[`s${i}`] = err;
+    });
+    setS1Err(e);
+    return !Object.keys(e).length;
+  };
 
-  // ── Queries ──────────────────────────────────────────────────────────────────
-  const { data: projects = [], refetch: refetchProjects } = useQuery({
-    queryKey: ["projects"],
-    queryFn:  getProjects,
-  });
-
-  const { data: config } = useQuery({
-    queryKey:  ["config"],
-    queryFn:   getConfig,
-    staleTime: Infinity,
-  });
-
-  const { data: subscriptions = [] } = useQuery({
-    queryKey:  ["subscriptions"],
-    queryFn:   getSubscriptions,
-    staleTime: Infinity,
-  });
-
-  // ── Derived ──────────────────────────────────────────────────────────────────
-  const matchedSubscription =
-    subscriptions.find((s) =>
-      s.subscriptionName.toLowerCase().includes(environment.toLowerCase())
-    ) ?? null;
-
-  const selectedProject: Project | undefined =
-    projects.find((p) => p.projectId === Number(selectedProjectId));
-
-  const customerName = selectedProject
-    ? selectedProject.projectName.toLowerCase().replace(/[^a-z0-9]/g, "")
-    : "";
-
-  const vnetAddressStrings = vnetBlocks.map((b) => b.address).filter((a) => a.trim());
-
-  // ── CIDR validations ─────────────────────────────────────────────────────────
-  const vnetValidations: Record<string, CidrResult> = {};
-  vnetBlocks.forEach((b) => {
-    if (b.address.trim()) {
-      vnetValidations[b.id] = validateVnetCidr(b.address.trim());
-    }
-  });
-
-  const subnetValidations: Record<string, CidrResult> = {};
-  subnets.forEach((s) => {
-    if (s.subnetAddress.trim()) {
-      const others = subnets
-        .filter((x) => x.id !== s.id && x.subnetAddress.trim())
-        .map((x) => x.subnetAddress.trim());
-      subnetValidations[s.id] = validateSubnetCidr(
-        s.subnetAddress.trim(),
-        vnetAddressStrings,
-        others
-      );
-    }
-  });
-
-  const hasVnetErrors   = Object.values(vnetValidations).some((v) => v.severity === "error");
-  const hasSubnetErrors = Object.values(subnetValidations).some((v) => v.severity === "error");
-
-  // ── Auto-fill location + networkType ─────────────────────────────────────────
-  useEffect(() => {
-    if (businessUnit && environment) {
-      const loc      = BU_ENV_LOCATION_MAP[environment]?.[businessUnit] ?? "";
-      const netTypes = LOCATION_NETWORK_TYPES[loc] ?? [];
-      setLocation(loc);
-      setNetworkType(netTypes[0] ?? "");
-    } else {
+  /**
+   * When BU + Env are selected, call your API to get:
+   *   - location, networkType, subscription, resourceGroup, vnetName
+   * Replace the TODO below with a real fetch.
+   */
+  const handleBuEnvChange = (newBu: string, newEnv: string) => {
+    setBusinessUnit(newBu);
+    setEnvironment(newEnv);
+    if (newBu && newEnv) {
+      // TODO: fetch location, networkType, subscription, rg, vnetName from API
+      // e.g. api.getVnetConfig({ businessUnit: newBu, environment: newEnv })
+      //   .then(r => { setLocation(r.location); setNetworkType(r.networkType); ... })
       setLocation("");
       setNetworkType("");
-      setVnetBlocks([{ id: genId(), address: "" }]);
-      setSubnets([
-        { id: genId(), subnetAddress: "", subnetType: "appgw",    subnetShortName: "appgw1"    },
-        { id: genId(), subnetAddress: "", subnetType: "internal",  subnetShortName: "internal1" },
-        { id: genId(), subnetAddress: "", subnetType: "external",  subnetShortName: "external1" },
-      ]);
-      setVnetNamePreview("");
-    }
-  }, [businessUnit, environment]);
-
-  // ── Auto-fill VNet addresses ──────────────────────────────────────────────────
-  useEffect(() => {
-    if (!location || !networkType) return;
-    setLoadingAddresses(true);
-    suggestAddresses()
-      .then((addrs) => {
-        // Only set the first address by default (user can add more)
-        setVnetBlocks([{ id: genId(), address: addrs[0] ?? "" }]);
-      })
-      .catch(() => {})
-      .finally(() => setLoadingAddresses(false));
-  }, [location, networkType]);
-
-  // ── Auto-fill subnets from first VNet address ──────────────────────────────
-  const firstAddress = vnetBlocks[0]?.address ?? "";
-  useEffect(() => {
-    if (!firstAddress || !firstAddress.includes("/")) return;
-    setLoadingSubnets(true);
-    suggestSubnets(firstAddress)
-      .then((addrs) => {
-        setSubnets((prev) =>
-          prev.map((s, i) => ({ ...s, subnetAddress: addrs[i] ?? s.subnetAddress }))
-        );
-      })
-      .catch(() => {})
-      .finally(() => setLoadingSubnets(false));
-  }, [firstAddress]);
-
-  // ── VNet name preview ─────────────────────────────────────────────────────────
-  const fetchNamePreview = useCallback(async () => {
-    if (!customerName || !businessUnit || !environment || !location) {
-      setVnetNamePreview("");
-      return;
-    }
-    setLoadingName(true);
-    try {
-      const name = await getNextVnetName({ customer: customerName, businessUnit, environment, location });
-      setVnetNamePreview(name);
-      // Check availability
-      if (name) {
-        setVnetNameChecking(true);
-        setVnetNameError("");
-        setVnetNameAvailable(false);
-        if (vnetCheckTimer.current) clearTimeout(vnetCheckTimer.current);
-        vnetCheckTimer.current = setTimeout(async () => {
-          try {
-            const exists = await checkVnetExists(name);
-            if (exists) {
-              setVnetNameError("This VNet name already exists.");
-              setVnetNameAvailable(false);
-            } else {
-              setVnetNameError("");
-              setVnetNameAvailable(true);
-            }
-          } catch {
-            setVnetNameError("");
-          } finally {
-            setVnetNameChecking(false);
-          }
-        }, 400);
-      }
-    } catch {
-      setVnetNamePreview("");
-    } finally {
-      setLoadingName(false);
-    }
-  }, [customerName, businessUnit, environment, location]);
-
-  useEffect(() => {
-    const t = setTimeout(fetchNamePreview, 600);
-    return () => clearTimeout(t);
-  }, [fetchNamePreview]);
-
-  // Focus create input
-  useEffect(() => {
-    if (showCreateProject) setTimeout(() => createInputRef.current?.focus(), 50);
-  }, [showCreateProject]);
-
-  // ── Project creation ──────────────────────────────────────────────────────────
-  const handleCreateProject = async () => {
-    if (!newProjectName.trim()) return;
-    setCreatingProject(true);
-    try {
-      const proj = await createProject(newProjectName.trim());
-      await queryClient.invalidateQueries({ queryKey: ["projects"] });
-      await refetchProjects();
-      setSelectedProjectId(proj.projectId);
-      setShowCreateProject(false);
-      setNewProjectName("");
-      toast.success(`Project "${proj.projectName}" created and selected.`);
-    } catch {
-      toast.error("Failed to create project.");
-    } finally {
-      setCreatingProject(false);
+      setSubscription("");
+      setResourceGroup("");
+      setVnetName("");
     }
   };
 
-  // ── VNet block operations ─────────────────────────────────────────────────────
-  const addVnetBlock = () => {
-    setVnetBlocks((prev) => [...prev, { id: genId(), address: "" }]);
+  const next = () => {
+    if (step === 0 && !validateS0()) return;
+    if (step === 1 && !validateS1()) return;
+    setStep((s) => s + 1);
   };
 
-  const removeVnetBlock = (id: string) => {
-    if (vnetBlocks.length <= 1) return;
-    setVnetBlocks((prev) => prev.filter((b) => b.id !== id));
+  const submit = () => {
+    setSub(true);
+    /**
+     * TODO: replace setTimeout with your real API call, e.g.:
+     *   api.createVnetRequest({ projectName, businessUnit, environment,
+     *     vnetName, vnetAddresses, subnets, subscription, resourceGroup })
+     *     .then(() => setDone(true))
+     *     .catch(err => toast.error(err.message))
+     *     .finally(() => setSub(false))
+     */
+    setTimeout(() => {
+      toast.success("Request submitted — pending admin approval.");
+      setSub(false);
+      setDone(true);
+    }, 700);
   };
 
-  const updateVnetBlock = (id: string, value: string) => {
-    setVnetBlocks((prev) => prev.map((b) => b.id === id ? { ...b, address: value } : b));
-  };
+  const STEPS = ["Project details", "VNet configuration", "Review & submit"];
 
-  // ── Subnet operations ─────────────────────────────────────────────────────────
-  const addSubnet = () => {
-    setSubnets((prev) => [...prev, { id: genId(), subnetAddress: "", subnetType: "appgw", subnetShortName: "appgw1" }]);
-  };
+  /* ── Success screen ── */
+  if (done) return (
+    <div className="page-enter" style={{ maxWidth: 520, margin: "0 auto" }}>
+      <div style={{ background: "var(--white)", border: "1px solid var(--line)", borderRadius: "var(--r3)", padding: "48px 40px", textAlign: "center", boxShadow: "var(--shadow-md)" }}>
+        <div style={{ width: 58, height: 58, borderRadius: "50%", background: "var(--green-bg)", border: "1px solid var(--green-border)", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 20px", fontSize: 24 }}>✓</div>
+        <h2 style={{ fontSize: 21, fontWeight: 600, color: "var(--black)", marginBottom: 9 }}>Request submitted!</h2>
+        <p style={{ fontSize: 14, color: "var(--muted)", lineHeight: 1.7, marginBottom: 28 }}>
+          Your VNet provisioning request for project <strong style={{ color: "var(--text)" }}>{projectName}</strong> has been submitted and is awaiting admin approval.
+        </p>
+        <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
+          <button onClick={() => navigate("/dashboard")}
+            style={{ fontSize: 14, fontWeight: 500, padding: "9px 20px", borderRadius: "var(--r)", border: "1px solid var(--line)", background: "var(--white)", color: "var(--muted)", cursor: "pointer", fontFamily: "var(--sans)" }}>
+            Dashboard
+          </button>
+          <button onClick={() => { setDone(false); setStep(0); setProjectName(""); setBusinessUnit(""); setEnvironment(""); setLocation(""); setNetworkType(""); setSubscription(""); setResourceGroup(""); setVnetName(""); setBlocks([{ id: uid(), address: "" }]); setSubnets([{ id: uid(), address: "", type: "" }, { id: uid(), address: "", type: "" }]); setS0Err({}); setS1Err({}); }}
+            style={{ fontSize: 14, fontWeight: 600, padding: "9px 20px", borderRadius: "var(--r)", background: "var(--orange)", color: "#fff", border: "none", cursor: "pointer", fontFamily: "var(--sans)", boxShadow: "0 2px 8px rgba(255,121,0,0.22)" }}>
+            New request
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 
-  const removeSubnet = (id: string) => {
-    if (subnets.length <= 1) return;
-    setSubnets((prev) => prev.filter((s) => s.id !== id));
-  };
-
-  const updateSubnet = (id: string, field: keyof SubnetRow, value: string) => {
-    setSubnets((prev) => {
-      const next = prev.map((s) => {
-        if (s.id !== id) return s;
-        const updated = { ...s, [field]: value };
-        if (field === "subnetType") {
-          // Count existing subnets of same type (excluding self)
-          const sameType = prev.filter((x) => x.id !== id && x.subnetType === value).length;
-          updated.subnetShortName = `${value}${sameType + 1}`;
-        }
-        return updated;
-      });
-      return next;
-    });
-  };
-
-  // ── Subnet type change with max-2 guard ───────────────────────────────────────
-  const handleSubnetTypeChange = (id: string, type: string) => {
-    const sameTypeCount = subnets.filter((s) => s.id !== id && s.subnetType === type).length;
-    if (sameTypeCount >= 2) {
-      toast.error("Maximum 2 subnets allowed per type.");
-      return;
-    }
-    updateSubnet(id, "subnetType", type);
-  };
-
-  // ── Submit ────────────────────────────────────────────────────────────────────
-  const handleSubmit = async () => {
-    if (!selectedProjectId) { toast.error("Please select a project."); return; }
-    if (!businessUnit)       { toast.error("Please select a business unit."); return; }
-    if (!environment)        { toast.error("Please select an environment."); return; }
-    if (!resourceType)       { toast.error("Please select a resource type."); return; }
-
-    if (resourceType === "vnet") {
-      if (!matchedSubscription) { toast.error("No matching subscription found."); return; }
-      if (hasVnetErrors)   { toast.error("Fix VNet address errors before submitting."); return; }
-      if (hasSubnetErrors) { toast.error("Fix subnet address errors before submitting."); return; }
-      if (vnetNameError)   { toast.error("VNet name is not available."); return; }
-      if (vnetNameChecking) { toast.error("Checking VNet name availability, please wait..."); return; }
-
-      const filledAddresses = vnetBlocks.map((b) => b.address.trim()).filter(Boolean);
-      if (filledAddresses.length === 0) { toast.error("At least one VNet address is required."); return; }
-
-      const filledSubnets: SubnetInput[] = subnets
-        .filter((s) => s.subnetAddress.trim())
-        .map((s) => ({
-          subnetAddress:   s.subnetAddress.trim(),
-          subnetType:      s.subnetType,
-          subnetShortName: s.subnetShortName.trim(),
-        }));
-      if (filledSubnets.length === 0) { toast.error("At least one subnet is required."); return; }
-
-      setSubmitting(true);
-      try {
-        await createVnet({
-          projectId:      Number(selectedProjectId),
-          subscriptionId: matchedSubscription.subscriptionId,
-          resourceGroup:  matchedSubscription.resourceGroup,
-          customerName:   customerName || "default",
-          businessUnit,
-          networkType,
-          location,
-          environment,
-          vnetAddresses:  filledAddresses,
-          subnets:        filledSubnets,
-        });
-        toast.success("VNet request submitted successfully!");
-        navigate("/dashboard");
-      } catch (err: unknown) {
-        const error = err as { response?: { data?: { message?: string } } };
-        toast.error(error?.response?.data?.message ?? "Failed to submit request.");
-      } finally {
-        setSubmitting(false);
-      }
-    }
-  };
-
-  const resourceOptions = [
-    { value: "vnet",   label: "Virtual Network (VNet)", available: true  },
-    { value: "vm",     label: "Virtual Machine — Coming Soon",    available: false },
-    { value: "webapp", label: "Web Application — Coming Soon",    available: false },
-  ];
-
-  const cloudOptions = [
-    { value: "azure", label: "Microsoft Azure",                  available: true  },
-    { value: "aws",   label: "Amazon Web Services — Coming Soon", available: false },
-    { value: "gcp",   label: "Google Cloud Platform — Coming Soon", available: false },
-  ];
-
-  // ─────────────────────────────────────────────────────────────────────────────
   return (
-    <div className="max-w-2xl mx-auto">
-      <div className="mb-6">
-        <h1 className="text-white font-mono font-bold text-xl tracking-tight">NEW RESOURCE REQUEST</h1>
-        <p className="text-zinc-500 text-xs font-mono mt-0.5">Provision a new Azure network resource</p>
+    <div className="page-enter" style={{ maxWidth: 700 }}>
+      {/* Page header */}
+      <div style={{ marginBottom: 14 }}>
+        <h1 style={{ fontSize: 22, fontWeight: 600, color: "var(--black)", letterSpacing: "-.02em", marginBottom: 4 }}>
+          New resource request
+        </h1>
+        <p style={{ fontSize: 14, color: "var(--muted)" }}>
+          Provision a new Azure network resource for your project
+        </p>
       </div>
 
-      <div className="bg-[#111] border border-[#1e1e1e] rounded-xl p-6 space-y-5">
+      {/* Step indicator */}
+      <Steps steps={STEPS} current={step} />
 
-        {/* ── Project Name ── */}
-        <Field label="PROJECT NAME">
-          <div className="space-y-2">
-            <SelectWrapper>
-              <select
-                value={selectedProjectId}
-                onChange={(e) => setSelectedProjectId(e.target.value === "" ? "" : Number(e.target.value))}
-                className={selectCls}
-              >
-                <option value="">Select a project</option>
-                {projects.map((p) => (
-                  <option key={p.projectId} value={p.projectId}>{p.projectName}</option>
-                ))}
-              </select>
-            </SelectWrapper>
+      {/* Form card */}
+      <div style={{ background: "var(--white)", border: "1px solid var(--line)", borderRadius: "var(--r3)", boxShadow: "var(--shadow)", overflow: "hidden" }}>
 
-            {!showCreateProject ? (
-              <button type="button" onClick={() => setShowCreateProject(true)}
-                className="text-[11px] font-mono text-[#ff7900] hover:text-[#e86e00] transition-colors">
-                + Create new project
-              </button>
-            ) : (
-              <div className="flex gap-2 items-center">
+        {/* ══ STEP 0 — Project details ══ */}
+        {step === 0 && (
+          <div style={{ padding: 20, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+            <Sec label="Project details" />
+
+            {/* Project name — free text input */}
+            <div style={{ gridColumn: "1 / -1" }}>
+              <Field label="Project name" required error={s0Err.project}
+                hint="Enter the name of the project this VNet is being provisioned for">
                 <input
-                  ref={createInputRef}
-                  value={newProjectName}
-                  onChange={(e) => setNewProjectName(e.target.value)}
-                  placeholder="Project name"
-                  className="flex-1 bg-[#0a0a0a] border border-[#ff7900]/30 rounded-lg px-3 py-2 text-sm text-white font-mono placeholder:text-zinc-700 focus:outline-none focus:border-[#ff7900] transition-colors"
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") handleCreateProject();
-                    if (e.key === "Escape") { setShowCreateProject(false); setNewProjectName(""); }
-                  }}
+                  value={projectName}
+                  onChange={(e) => setProjectName(e.target.value)}
+                  placeholder="e.g. ERP Platform, HR Portal, Analytics Hub…"
+                  style={S.input}
+                  onFocus={onFo} onBlur={onBl}
                 />
-                <button type="button" onClick={handleCreateProject}
-                  disabled={creatingProject || !newProjectName.trim()}
-                  className="bg-[#ff7900] hover:bg-[#e86e00] disabled:opacity-50 text-black font-bold font-mono text-xs px-3 py-2 rounded-lg transition-all">
-                  {creatingProject ? "..." : "CREATE"}
-                </button>
-                <button type="button" onClick={() => { setShowCreateProject(false); setNewProjectName(""); }}
-                  className="text-zinc-500 hover:text-white font-mono text-xs px-3 py-2 border border-[#2a2a2a] rounded-lg transition-all">
-                  ✕
-                </button>
+              </Field>
+            </div>
+
+            {/* Business unit */}
+            <Field label="Business unit" required error={s0Err.bu}>
+              <Sel
+                value={businessUnit}
+                onChange={(v) => handleBuEnvChange(v, environment)}
+                placeholder="Select business unit"
+                options={busOptions}
+              />
+              {busOptions.length === 0 && (
+                <span style={{ fontSize: 11, color: "var(--hint)", marginTop: 2 }}>
+                  Loading business units from API…
+                </span>
+              )}
+            </Field>
+
+            {/* Environment */}
+            <Field label="Environment" required error={s0Err.env}>
+              <Sel
+                value={environment}
+                onChange={(v) => handleBuEnvChange(businessUnit, v)}
+                placeholder="Select environment"
+                options={envOptions}
+                disabled={!businessUnit}
+              />
+              {!businessUnit && (
+                <span style={{ fontSize: 11, color: "var(--hint)", marginTop: 2 }}>Select a business unit first</span>
+              )}
+            </Field>
+
+            {/* Region — read-only, from API */}
+            <Field label="Region" hint="Auto-determined from business unit + environment">
+              <div style={S.readonly}>{location || <span style={{ color: "var(--hint)" }}>Select BU + environment to populate</span>}</div>
+            </Field>
+
+            {/* Cloud provider — locked */}
+            <Field label="Cloud provider">
+              <div style={S.readonly}>Microsoft Azure</div>
+            </Field>
+
+            <Sec label="Resource configuration" />
+
+            {/* Resource type */}
+            <div style={{ gridColumn: "1 / -1" }}>
+              <Field label="Resource type" required>
+                <Sel
+                  value={resourceType}
+                  onChange={setResourceType}
+                  options={[
+                    { value: "vnet", label: "Virtual Network (VNet)" },
+                    { value: "vm",   label: "Virtual Machine — coming soon" },
+                  ]}
+                />
+              </Field>
+            </div>
+          </div>
+        )}
+
+        {/* ══ STEP 1 — VNet configuration ══ */}
+        {step === 1 && (
+          <div style={{ padding: 28, display: "flex", flexDirection: "column", gap: 22 }}>
+
+            {/* Generated VNet name banner */}
+            {vnetName && (
+              <div style={{ background: "var(--orange-light)", border: "1px solid var(--orange-mid)", borderRadius: "var(--r)", padding: "10px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 13, color: "var(--orange-dark)", fontWeight: 500 }}>Generated VNet name</span>
+                <span style={{ fontSize: 13, fontFamily: "var(--mono)", fontWeight: 600, color: "var(--orange-dark)" }}>{vnetName}</span>
               </div>
             )}
-          </div>
-        </Field>
 
-        {/* ── Business Code ── */}
-        <Field label="BUSINESS CODE">
-          <SelectWrapper>
-            <select value={businessUnit} onChange={(e) => setBusinessUnit(e.target.value)} className={selectCls}>
-              <option value="">Select business unit</option>
-              {(config?.businessUnits ?? []).map((bu) => (
-                <option key={bu.id} value={bu.name}>{bu.name.toUpperCase()}</option>
-              ))}
-            </select>
-          </SelectWrapper>
-        </Field>
+            {/* Meta tiles */}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <Tile label="Network type"  value={networkType}  />
+              <Tile label="Subscription"  value={subscription} mono />
+              <Tile label="Resource group" value={resourceGroup} mono />
+              <Tile label="Location"      value={location}     />
+            </div>
 
-        {/* ── Cloud Provider ── */}
-        <Field label="CLOUD PROVIDER">
-          <SelectWrapper>
-            <select value="azure" disabled className={disabledSelectCls}>
-              {cloudOptions.map((c) => (
-                <option key={c.value} value={c.value} disabled={!c.available}>{c.label}</option>
-              ))}
-            </select>
-          </SelectWrapper>
-        </Field>
-
-        {/* ── Region ── */}
-        <Field label="REGION" hint="Auto-determined from business code + environment">
-          <div className={readonlyCls}>{location || "—"}</div>
-        </Field>
-
-        {/* ── Environment ── */}
-        <Field label="ENVIRONMENT">
-          <SelectWrapper>
-            <select value={environment} onChange={(e) => setEnvironment(e.target.value)} className={selectCls}>
-              <option value="">Select environment</option>
-              {(config?.environments ?? []).map((env) => (
-                <option key={env.id} value={env.name}>{env.name.toUpperCase()}</option>
-              ))}
-            </select>
-          </SelectWrapper>
-        </Field>
-
-        {/* ── List of Cloud Resources ── */}
-        <Field label="LIST OF CLOUD RESOURCES">
-          <SelectWrapper>
-            <select
-              value={resourceType}
-              onChange={(e) => {
-                const opt = resourceOptions.find((r) => r.value === e.target.value);
-                if (opt && !opt.available) return;
-                setResourceType(e.target.value);
-              }}
-              className={selectCls}
-            >
-              <option value="">Select resource type</option>
-              {resourceOptions.map((r) => (
-                <option key={r.value} value={r.value} disabled={!r.available}>{r.label}</option>
-              ))}
-            </select>
-          </SelectWrapper>
-        </Field>
-
-        {/* ── VNet Accordion ── */}
-        {resourceType === "vnet" && (
-          <div className={`border rounded-xl overflow-hidden transition-colors ${
-            hasVnetErrors || hasSubnetErrors || vnetNameError
-              ? "border-red-500/40"
-              : accordionOpen
-              ? "border-[#ff7900]/30"
-              : "border-[#2a2a2a]"
-          }`}>
-
-            {/* Accordion header */}
-            <button
-              type="button"
-              onClick={() => setAccordionOpen(!accordionOpen)}
-              className="w-full flex items-center justify-between px-4 py-3 bg-[#0d0d0d] hover:bg-[#131313] transition-colors"
-            >
-              <div className="flex items-center gap-3">
-                <span className="text-[#ff7900] text-xs font-mono">{accordionOpen ? "▼" : "▶"}</span>
-                <span className="text-white font-mono font-semibold text-sm">VNET</span>
-                {vnetNamePreview && !loadingName && !vnetNameError && (
-                  <span className="text-zinc-500 font-mono text-xs truncate max-w-[200px]">
-                    — {vnetNamePreview}
-                  </span>
-                )}
-                {loadingName && <span className="text-zinc-600 font-mono text-xs">— generating...</span>}
-                {vnetNameChecking && <span className="text-zinc-600 font-mono text-xs">— checking...</span>}
+            {/* VNet address spaces */}
+            <div>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+                <label style={{ fontSize: 13, fontWeight: 500, color: "var(--text)" }}>
+                  VNet address spaces <span style={{ color: "var(--orange)" }}>*</span>
+                </label>
+                <button type="button" onClick={() => setBlocks((b) => [...b, { id: uid(), address: "" }])}
+                  style={{ fontSize: 12, fontWeight: 500, padding: "4px 12px", borderRadius: "var(--r)", border: "1px solid var(--orange-mid)", background: "var(--orange-light)", color: "var(--orange-dark)", cursor: "pointer", fontFamily: "var(--sans)" }}>
+                  + Add block
+                </button>
               </div>
-              <div className="flex items-center gap-2">
-                {(hasVnetErrors || hasSubnetErrors || vnetNameError) && (
-                  <span className="text-[10px] font-mono text-red-400 border border-red-500/20 px-2 py-0.5 rounded">
-                    ⚠ Errors
-                  </span>
-                )}
-                {vnetNameAvailable && !vnetNameError && vnetNamePreview && (
-                  <span className="text-[10px] font-mono text-green-400 border border-green-500/20 px-2 py-0.5 rounded">
-                    ✓ Name available
-                  </span>
-                )}
-                {!accordionOpen && !location && (
-                  <span className="text-[10px] font-mono text-zinc-700">Select BU + ENV first</span>
-                )}
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {blocks.map((block, i) => {
+                  const err = s1Err[`v${i}`];
+                  const ok  = block.address && !err;
+                  return (
+                    <div key={block.id}>
+                      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                        <span style={{ fontSize: 12, color: "var(--hint)", width: 20, textAlign: "right", flexShrink: 0 }}>{i + 1}.</span>
+                        <input
+                          value={block.address}
+                          onChange={(e) => setBlocks((b) => b.map((x) => x.id === block.id ? { ...x, address: e.target.value } : x))}
+                          placeholder="e.g. 10.40.0.0/22"
+                          style={{ ...S.input, flex: 1, borderColor: err ? "var(--red)" : ok ? "var(--green)" : "var(--line)" }}
+                          onFocus={onFo} onBlur={onBl}
+                        />
+                        {blocks.length > 1 && (
+                          <button onClick={() => setBlocks((b) => b.filter((x) => x.id !== block.id))}
+                            style={{ width: 30, height: 30, borderRadius: "var(--r)", border: "1px solid var(--line)", background: "transparent", cursor: "pointer", color: "var(--muted)", fontSize: 14, flexShrink: 0 }}>✕</button>
+                        )}
+                      </div>
+                      {err && <p style={{ fontSize: 12, color: "var(--red)", marginTop: 4, paddingLeft: 28 }}>⚠ {err}</p>}
+                      {ok  && <p style={{ fontSize: 12, color: "var(--green)", marginTop: 4, paddingLeft: 28 }}>✓ Valid CIDR</p>}
+                    </div>
+                  );
+                })}
+                {s1Err.noVnet && <p style={{ fontSize: 12, color: "var(--red)" }}>⚠ {s1Err.noVnet}</p>}
               </div>
-            </button>
+              <p style={{ fontSize: 12, color: "var(--hint)", marginTop: 6 }}>
+                Use /22 blocks starting with 10. (e.g. 10.40.0.0/22)
+              </p>
+            </div>
 
-            {/* Accordion body */}
-            {accordionOpen && (
-              <div className="p-4 space-y-5 bg-[#0a0a0a] border-t border-[#1e1e1e]">
+            {/* Subnets */}
+            <div>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+                <label style={{ fontSize: 13, fontWeight: 500, color: "var(--text)" }}>Subnets</label>
+                <button type="button" onClick={() => setSubnets((s) => [...s, { id: uid(), address: "", type: "" }])}
+                  style={{ fontSize: 12, fontWeight: 500, padding: "4px 12px", borderRadius: "var(--r)", border: "1px solid var(--orange-mid)", background: "var(--orange-light)", color: "var(--orange-dark)", cursor: "pointer", fontFamily: "var(--sans)" }}>
+                  + Add subnet
+                </button>
+              </div>
 
-                {/* Network type + subscription */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="bg-[#111] border border-[#1e1e1e] rounded-lg px-3 py-2">
-                    <div className="text-[10px] font-mono text-zinc-600 mb-0.5 tracking-widest">NETWORK TYPE</div>
-                    <div className="text-sm font-mono text-zinc-300">{networkType || "—"}</div>
-                  </div>
-                  <div className="bg-[#111] border border-[#1e1e1e] rounded-lg px-3 py-2 overflow-hidden">
-                    <div className="text-[10px] font-mono text-zinc-600 mb-0.5 tracking-widest">SUBSCRIPTION</div>
-                    <div className="text-xs font-mono text-zinc-300 truncate" title={matchedSubscription?.subscriptionName}>
-                      {matchedSubscription?.subscriptionName ?? "—"}
-                    </div>
-                  </div>
+              <div style={{ border: "1px solid var(--line)", borderRadius: "var(--r2)", overflow: "hidden" }}>
+                {/* Head */}
+                <div style={{ display: "grid", gridTemplateColumns: "2fr 2.5fr 1.5fr 36px", padding: "8px 14px", background: "var(--bg)", borderBottom: "1px solid var(--line)" }}>
+                  {["Address", "Generated subnet name", "Type", ""].map((h) => (
+                    <span key={h} style={{ fontSize: 11, fontWeight: 600, color: "var(--hint)", textTransform: "uppercase", letterSpacing: ".05em" }}>{h}</span>
+                  ))}
                 </div>
 
-                {/* VNet name status */}
-                {vnetNamePreview && (
-                  <div className={`flex items-center justify-between rounded-lg px-3 py-2 border ${
-                    vnetNameError
-                      ? "bg-red-500/5 border-red-500/20"
-                      : vnetNameAvailable
-                      ? "bg-green-500/5 border-green-500/20"
-                      : "bg-[#111] border-[#1e1e1e]"
-                  }`}>
-                    <span className="text-[10px] font-mono text-zinc-600 tracking-widest">GENERATED NAME</span>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono text-[#ff7900]">{vnetNamePreview}</span>
-                      {vnetNameChecking && (
-                        <span className="w-3 h-3 border border-zinc-600 border-t-[#ff7900] rounded-full animate-spin" />
-                      )}
-                      {vnetNameError && <span className="text-[10px] font-mono text-red-400">✕ Taken</span>}
-                      {vnetNameAvailable && !vnetNameError && (
-                        <span className="text-[10px] font-mono text-green-400">✓ Available</span>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* VNet Address Spaces */}
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <label className="text-[11px] font-mono text-zinc-400 tracking-widest">
-                      VNET ADDRESS SPACES
-                      {loadingAddresses && (
-                        <span className="ml-2 text-zinc-600 normal-case font-normal">auto-filling...</span>
-                      )}
-                    </label>
-                    <button
-                      type="button"
-                      onClick={addVnetBlock}
-                      className="text-[10px] font-mono text-[#ff7900] hover:text-[#e86e00] border border-[#ff7900]/20 hover:border-[#ff7900]/40 px-2 py-0.5 rounded transition-all"
-                    >
-                      + ADD
-                    </button>
-                  </div>
-                  <div className="space-y-2">
-                    {vnetBlocks.map((block, i) => {
-                      const v = vnetValidations[block.id] ?? null;
-                      return (
-                        <div key={block.id}>
-                          <div className="flex items-center gap-2">
-                            <span className="text-zinc-600 font-mono text-xs w-4 flex-shrink-0">{i + 1}.</span>
-                            <input
-                              value={block.address}
-                              onChange={(e) => updateVnetBlock(block.id, e.target.value)}
-                              placeholder="e.g. 10.40.0.0/22"
-                              className={getCidrInputCls(block.address, v)}
-                            />
-                            {vnetBlocks.length > 1 && (
-                              <button
-                                type="button"
-                                onClick={() => removeVnetBlock(block.id)}
-                                className="text-zinc-600 hover:text-red-400 transition-colors flex-shrink-0 text-sm"
-                              >
-                                ✕
-                              </button>
-                            )}
-                          </div>
-                          <ValidationMsg result={v} />
-                          {block.address && !v?.message && (
-                            <p className="text-[10px] font-mono text-green-400 mt-1">✓ Valid CIDR</p>
-                          )}
+                {subnets.map((s, i) => {
+                  const err = s1Err[`s${i}`];
+                  const ok  = s.address && !err;
+                  return (
+                    <div key={s.id} style={{ borderBottom: i < subnets.length - 1 ? "1px solid var(--line2)" : "none" }}>
+                      <div style={{ display: "grid", gridTemplateColumns: "2fr 2.5fr 1.5fr 36px", padding: "10px 14px", alignItems: "center", gap: 8 }}>
+                        {/* Address */}
+                        <input
+                          value={s.address}
+                          onChange={(e) => setSubnets((ss) => ss.map((x) => x.id === s.id ? { ...x, address: e.target.value } : x))}
+                          placeholder="10.40.0.0/24"
+                          style={{ height: 36, background: "var(--white)", border: `1px solid ${err ? "var(--red)" : ok ? "var(--green)" : "var(--line)"}`, borderRadius: "var(--r)", padding: "0 10px", fontSize: 13, color: "var(--text)", outline: "none", fontFamily: "var(--mono)", width: "100%", transition: "border-color .15s" }}
+                          onFocus={onFo} onBlur={onBl}
+                        />
+                        {/* Auto name preview */}
+                        <div style={{ height: 36, background: "var(--bg)", border: "1px solid var(--line2)", borderRadius: "var(--r)", padding: "0 10px", display: "flex", alignItems: "center", overflow: "hidden" }}>
+                          {vnetName && s.type
+                            ? <span style={{ fontSize: 12, fontFamily: "var(--mono)", color: "var(--muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {vnetName}-sub{String(i + 1).padStart(5, "0")}-{s.type}
+                              </span>
+                            : <span style={{ fontSize: 12, color: "var(--hint)" }}>auto-generated</span>
+                          }
                         </div>
-                      );
-                    })}
-                  </div>
-                  <p className="text-[10px] font-mono text-zinc-600 mt-1.5">
-                    Use /22 blocks (e.g. 10.40.0.0/22). Must start with 10.
-                  </p>
-                </div>
-
-                {/* Subnets */}
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <label className="text-[11px] font-mono text-zinc-400 tracking-widest">
-                      SUBNETS
-                      {loadingSubnets && (
-                        <span className="ml-2 text-zinc-600 normal-case font-normal">auto-filling...</span>
-                      )}
-                    </label>
-                    <button
-                      type="button"
-                      onClick={addSubnet}
-                      className="text-[10px] font-mono text-[#ff7900] hover:text-[#e86e00] border border-[#ff7900]/20 hover:border-[#ff7900]/40 px-2 py-0.5 rounded transition-all"
-                    >
-                      + ADD
-                    </button>
-                  </div>
-
-                  <div className="border border-[#1e1e1e] rounded-lg overflow-visible">
-                    {/* Header */}
-                    <div className="grid grid-cols-12 gap-2 px-3 py-2 bg-[#111] border-b border-[#1e1e1e]">
-                      <div className="col-span-4 text-[10px] font-mono text-zinc-600 tracking-widest">ADDRESS</div>
-<div className="col-span-3 text-[10px] font-mono text-zinc-600 tracking-widest">TYPE</div>
-<div className="col-span-3 text-[10px] font-mono text-zinc-600 tracking-widest">SUBNET NAME</div>
-<div className="col-span-2" />
-                    </div>
-
-                    {subnets.map((subnet, i) => {
-                      const v = subnetValidations[subnet.id] ?? null;
-                      const rowErr  = v?.severity === "error";
-                      const rowWarn = v?.severity === "warning";
-                      return (
-                        <div
-                          key={subnet.id}
-                          className={`border-b border-[#1a1a1a] last:border-0 transition-colors ${
-                            rowErr ? "bg-red-500/5" : rowWarn ? "bg-yellow-500/5" : "hover:bg-[#0d0d0d]"
-                          }`}
-                        >
-                          <div className="grid grid-cols-12 gap-2 px-3 py-2 items-center">
-                            <div className="col-span-4">
-                              <input
-                                value={subnet.subnetAddress}
-                                onChange={(e) => updateSubnet(subnet.id, "subnetAddress", e.target.value)}
-                                placeholder="10.40.0.0/24"
-                                className={`w-full bg-[#0a0a0a] rounded px-2 py-1.5 text-xs text-white font-mono placeholder:text-zinc-700 focus:outline-none transition-colors border ${
-                                  rowErr
-                                    ? "border-red-500/50 focus:border-red-500"
-                                    : rowWarn
-                                    ? "border-yellow-500/50 focus:border-yellow-500"
-                                    : subnet.subnetAddress
-                                    ? "border-green-500/30 focus:border-green-500"
-                                    : "border-[#2a2a2a] focus:border-[#ff7900]"
-                                }`}
-                              />
-                            </div>
-                            <div className="col-span-3">
-                              <div className="relative">
-                                <select
-                                  value={subnet.subnetType}
-                                  onChange={(e) => handleSubnetTypeChange(subnet.id, e.target.value)}
-                                  className="w-full bg-[#0a0a0a] border border-[#2a2a2a] rounded px-2 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-[#ff7900] transition-colors appearance-none"
-                                >
-                                  {(config?.subnetTypes ?? []).map((st) => (
-                                    <option key={st.id} value={st.name}>{st.name}</option>
-                                  ))}
-                                </select>
-                                <div className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-zinc-600 text-[10px]">▾</div>
-                              </div>
-                            </div>
-                            <div className="col-span-3">
-                            <div className="w-full bg-[#080808] border border-[#1a1a1a] rounded px-2 py-1.5 text-xs font-mono truncate"
-                                title={vnetNamePreview ? `${vnetNamePreview}-sub${String(i + 1).padStart(5, "0")}-${subnet.subnetType}` : ""}>
-                                {vnetNamePreview
-                                ? <span className="text-zinc-400">{vnetNamePreview}-sub{String(i + 1).padStart(5, "0")}-{subnet.subnetType}</span>
-                                : <span className="text-zinc-700">auto-generated</span>
-                                }
-                            </div>
-                            </div>
-                            <div className="col-span-2 flex justify-end">
-                              <button
-                                type="button"
-                                onClick={() => removeSubnet(subnet.id)}
-                                disabled={subnets.length <= 1}
-                                className="text-zinc-600 hover:text-red-400 disabled:opacity-20 disabled:cursor-not-allowed transition-colors text-xs px-1"
-                                title="Remove subnet"
-                              >
-                                ✕
-                              </button>
-                            </div>
-                          </div>
-                          {/* Inline validation message */}
-                          {v?.message && (
-                            <div className={`px-3 pb-2 text-[10px] font-mono flex items-center gap-1 ${
-                              rowErr ? "text-red-400" : "text-yellow-400"
-                            }`}>
-                              <span>{rowErr ? "✕" : "⚠"}</span>
-                              {v.message}
-                            </div>
-                          )}
-                          {subnet.subnetAddress && !v?.message && (
-                            <div className="px-3 pb-2 text-[10px] font-mono text-green-400 flex items-center gap-1">
-                              <span>✓</span> Valid subnet
-                            </div>
-                          )}
+                        {/* Type */}
+                        <div style={{ position: "relative" }}>
+                          <select
+                            value={s.type}
+                            onChange={(e) => setSubnets((ss) => ss.map((x) => x.id === s.id ? { ...x, type: e.target.value } : x))}
+                            style={{ ...S.select, height: 36, fontSize: 13, padding: "0 28px 0 10px", color: s.type ? "var(--text)" : "var(--hint)" }}
+                            onFocus={onFo} onBlur={onBl}
+                          >
+                            <option value="">Select type</option>
+                            {subnetTypeOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                          </select>
+                          <span style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", pointerEvents: "none", color: "var(--hint)", fontSize: 10 }}>▾</span>
                         </div>
-                      );
-                    })}
-                  </div>
+                        {/* Remove */}
+                        <button
+                          type="button"
+                          onClick={() => { if (subnets.length > 1) setSubnets((ss) => ss.filter((x) => x.id !== s.id)); }}
+                          disabled={subnets.length <= 1}
+                          style={{ width: 28, height: 28, border: "1px solid var(--line)", borderRadius: "var(--r)", background: "transparent", cursor: subnets.length > 1 ? "pointer" : "not-allowed", color: "var(--muted)", fontSize: 13, opacity: subnets.length > 1 ? 1 : 0.3 }}>
+                          ✕
+                        </button>
+                      </div>
+                      {err && <div style={{ padding: "0 14px 8px", fontSize: 12, color: "var(--red)" }}>⚠ {err}</div>}
+                      {ok  && <div style={{ padding: "0 14px 8px", fontSize: 12, color: "var(--green)" }}>✓ Valid subnet</div>}
+                    </div>
+                  );
+                })}
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6 }}>
+                <span style={{ fontSize: 12, color: "var(--hint)" }}>Leave address blank to skip. Max 2 subnets per type.</span>
+                <span style={{ fontSize: 12, color: "var(--hint)" }}>{subnets.length} defined</span>
+              </div>
+            </div>
 
-                  <div className="flex items-center justify-between mt-1.5">
-                    <p className="text-[10px] font-mono text-zinc-600">
-                      Max 2 subnets per type. Leave address blank to skip.
-                    </p>
-                    <p className="text-[10px] font-mono text-zinc-600">
-                      {subnets.length} subnet{subnets.length !== 1 ? "s" : ""} defined
-                    </p>
-                  </div>
-                </div>
-
-                {/* Error summary */}
-                {(hasVnetErrors || hasSubnetErrors || vnetNameError) && (
-                  <div className="bg-red-500/5 border border-red-500/20 rounded-lg px-3 py-2.5">
-                    <p className="text-xs font-mono text-red-400 font-semibold mb-1">Issues to resolve:</p>
-                    {vnetNameError && (
-                      <p className="text-[11px] font-mono text-red-300">• VNet name: {vnetNameError}</p>
-                    )}
-                    {hasVnetErrors && (
-                      <p className="text-[11px] font-mono text-red-300">
-                        • {Object.values(vnetValidations).filter((v) => v.severity === "error").length} VNet address error(s)
-                      </p>
-                    )}
-                    {hasSubnetErrors && (
-                      <p className="text-[11px] font-mono text-red-300">
-                        • {Object.values(subnetValidations).filter((v) => v.severity === "error").length} subnet error(s)
-                      </p>
-                    )}
-                  </div>
-                )}
+            {/* Error summary */}
+            {Object.keys(s1Err).length > 0 && (
+              <div style={{ background: "var(--red-bg)", border: "1px solid var(--red-border)", borderRadius: "var(--r)", padding: "12px 16px" }}>
+                <p style={{ fontSize: 13, fontWeight: 600, color: "var(--red)", marginBottom: 4 }}>Issues to resolve before continuing:</p>
+                {Object.values(s1Err).map((e, i) => <p key={i} style={{ fontSize: 12, color: "var(--red)", marginTop: 2 }}>• {e}</p>)}
               </div>
             )}
           </div>
         )}
 
-        {/* ── Submit ── */}
-        <div className="flex items-center justify-between pt-2 border-t border-[#1a1a1a]">
-          <button
-            type="button"
-            onClick={() => navigate("/dashboard")}
-            className="text-zinc-500 hover:text-white font-mono text-xs transition-colors"
-          >
-            ← Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={submitting || !selectedProjectId || !resourceType || hasVnetErrors || hasSubnetErrors || !!vnetNameError}
-            className="bg-[#ff7900] hover:bg-[#e86e00] disabled:opacity-30 disabled:cursor-not-allowed text-black font-bold font-mono text-xs px-8 py-2.5 rounded-lg transition-all tracking-widest shadow-lg shadow-[#ff7900]/20"
-          >
-            {submitting ? (
-              <span className="flex items-center gap-2">
-                <span className="w-3 h-3 border-2 border-black/30 border-t-black rounded-full animate-spin" />
-                SUBMITTING...
-              </span>
-            ) : (
-              "SUBMIT REQUEST →"
+        {/* ══ STEP 2 — Review ══ */}
+        {step === 2 && (
+          <div style={{ padding: 28 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18 }}>
+              <span style={{ fontSize: 13, fontWeight: 600, color: "var(--orange)" }}>Review your request</span>
+              <span style={{ flex: 1, height: 1, background: "var(--orange-mid)" }} />
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, marginBottom: 16 }}>
+              <Tile label="Project name"   value={projectName} />
+              <Tile label="Business unit"  value={businessUnit} />
+              <Tile label="Environment"    value={environment} />
+              <Tile label="Location"       value={location} />
+              <Tile label="Network type"   value={networkType} />
+              <Tile label="Cloud provider" value="Microsoft Azure" />
+              <Tile label="VNet name"      value={vnetName}     mono />
+              <Tile label="Address space"  value={blocks.filter((b) => b.address).map((b) => b.address).join(", ")} mono />
+              <Tile label="Subscription"   value={subscription} mono />
+              <Tile label="Resource group" value={resourceGroup} mono />
+            </div>
+
+            {/* Subnets summary */}
+            {subnets.filter((s) => s.address).length > 0 && (
+              <>
+                <p style={{ fontSize: 11, fontWeight: 600, color: "var(--hint)", marginBottom: 8, textTransform: "uppercase", letterSpacing: ".06em" }}>
+                  Subnets ({subnets.filter((s) => s.address).length})
+                </p>
+                <div style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 18 }}>
+                  {subnets.filter((s) => s.address).map((s, i) => (
+                    <div key={i} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 13px", background: "var(--bg)", border: "1px solid var(--line)", borderRadius: "var(--r)" }}>
+                      <span style={{ fontSize: 13, fontFamily: "var(--mono)", color: "var(--muted)", flex: 1 }}>{s.address}</span>
+                      {s.type && <span style={{ fontSize: 12, padding: "2px 8px", borderRadius: 4, background: "var(--orange-light)", color: "var(--orange-dark)", border: "1px solid var(--orange-mid)", fontWeight: 500 }}>{s.type}</span>}
+                    </div>
+                  ))}
+                </div>
+              </>
             )}
+
+            <div style={{ background: "var(--amber-bg)", border: "1px solid var(--amber-border)", borderRadius: "var(--r)", padding: "11px 15px", fontSize: 13, color: "var(--amber)", lineHeight: 1.6 }}>
+              ⚠ Submitting will create a pending request. Provisioning begins only after admin approval.
+            </div>
+          </div>
+        )}
+
+        {/* ── Form footer ── */}
+        <div style={{ padding: "16px 28px", borderTop: "1px solid var(--line2)", display: "flex", alignItems: "center", justifyContent: "space-between", background: "var(--bg)" }}>
+          <button
+            type="button"
+            onClick={() => step === 0 ? navigate("/dashboard") : setStep((s) => s - 1)}
+            style={{ fontSize: 14, fontWeight: 500, padding: "9px 20px", borderRadius: "var(--r)", border: "1px solid var(--line)", background: "var(--white)", color: "var(--muted)", cursor: "pointer", fontFamily: "var(--sans)", transition: "all .15s" }}
+            onMouseEnter={(e) => { e.currentTarget.style.borderColor = "var(--hint)"; e.currentTarget.style.color = "var(--text)"; }}
+            onMouseLeave={(e) => { e.currentTarget.style.borderColor = "var(--line)"; e.currentTarget.style.color = "var(--muted)"; }}
+          >
+            {step === 0 ? "Cancel" : "← Back"}
           </button>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <span style={{ fontSize: 13, color: "var(--hint)" }}>Step {step + 1} of {STEPS.length}</span>
+            {step < STEPS.length - 1 ? (
+              <button type="button" onClick={next}
+                style={{ fontSize: 14, fontWeight: 600, padding: "9px 22px", borderRadius: "var(--r)", background: "var(--orange)", color: "#fff", border: "none", cursor: "pointer", fontFamily: "var(--sans)", boxShadow: "0 2px 8px rgba(255,121,0,0.22)", transition: "opacity .15s" }}
+                onMouseEnter={(e) => (e.currentTarget.style.opacity = "0.88")}
+                onMouseLeave={(e) => (e.currentTarget.style.opacity = "1")}>
+                Continue →
+              </button>
+            ) : (
+              <button type="button" onClick={submit} disabled={submitting}
+                style={{ fontSize: 14, fontWeight: 600, padding: "9px 22px", borderRadius: "var(--r)", background: "var(--orange)", color: "#fff", border: "none", cursor: submitting ? "not-allowed" : "pointer", fontFamily: "var(--sans)", display: "flex", alignItems: "center", gap: 8, opacity: submitting ? 0.7 : 1, boxShadow: "0 2px 8px rgba(255,121,0,0.22)", transition: "opacity .15s" }}
+                onMouseEnter={(e) => { if (!submitting) e.currentTarget.style.opacity = "0.88"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.opacity = submitting ? "0.7" : "1"; }}>
+                {submitting && <span style={{ width: 14, height: 14, border: "2px solid rgba(255,255,255,.3)", borderTopColor: "#fff", borderRadius: "50%", animation: "spin .7s linear infinite", display: "inline-block", flexShrink: 0 }} />}
+                {submitting ? "Submitting…" : "Submit request →"}
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>
